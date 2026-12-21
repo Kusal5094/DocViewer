@@ -168,7 +168,7 @@ fun ViewerScreen(
     var showPaywallSheet by remember { mutableStateOf(false) }
     var showPdfSplitDialog by remember { mutableStateOf(false) }
     var showPdfSignDialog by remember { mutableStateOf(false) }
-    var showScannerDialog by remember { mutableStateOf(false) }
+    var showScannerDialog by rememberSaveable(item?.uriString) { mutableStateOf(false) }
     var pendingScanToSave by remember { mutableStateOf<ScanOutputResult?>(null) }
     var pendingScanSaveAsImage by remember { mutableStateOf(false) }
     var pendingExportAction by remember { mutableStateOf<ExportAction?>(null) }
@@ -300,7 +300,7 @@ fun ViewerScreen(
 
     LaunchedEffect(loadedState?.item?.uriString, currentPrimary, currentSecondary, currentLabel, canAutoSavePosition) {
         if (canAutoSavePosition) {
-            val uriStr = loadedState?.item?.uriString ?: return@LaunchedEffect
+            val uriStr = loadedState.item.uriString
             delay(450L)
             onSavePosition(uriStr, currentPrimary, currentSecondary, currentLabel)
         }
@@ -308,9 +308,7 @@ fun ViewerScreen(
 
     fun closeViewerImmediately() {
         if (canAutoSavePosition) {
-            loadedState?.item?.uriString?.let { uriStr ->
-                onSavePosition(uriStr, currentPrimary, currentSecondary, currentLabel)
-            }
+            onSavePosition(loadedState.item.uriString, currentPrimary, currentSecondary, currentLabel)
         }
         speaker.stop()
         onClose()
@@ -1525,6 +1523,10 @@ private fun formatBytes(bytes: Long): String {
 }
 
 private fun openExternally(context: Context, item: DocumentItem) {
+    if (item.uriString.startsWith("draft://")) {
+        Toast.makeText(context, "Save this new document first before opening in another app.", Toast.LENGTH_SHORT).show()
+        return
+    }
     runCatching {
         val rawUri = Uri.parse(item.uriString)
         val shareUri = if (rawUri.scheme == "file" && rawUri.path != null) {

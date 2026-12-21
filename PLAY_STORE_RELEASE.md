@@ -7,7 +7,7 @@ This guide covers everything required to sign, bundle, and publish **DocViewer**
 Run this command once on your machine and store the `.jks` file and passwords safely (never commit them to Git):
 
 ```powershell
-keytool -genkey -v -keystore C:\Users\User\docviewer-upload.jks `
+keytool -genkey -v -keystore C:\Users\User\docviewer-release.jks `
   -alias docviewer `
   -keyalg RSA -keysize 2048 -validity 10000
 ```
@@ -17,7 +17,7 @@ keytool -genkey -v -keystore C:\Users\User\docviewer-upload.jks `
 Create `C:\Users\User\DocViewer\keystore.properties` with:
 
 ```properties
-storeFile=C:/Users/User/docviewer-upload.jks
+storeFile=C:/Users/User/docviewer-release.jks
 storePassword=YOUR_KEYSTORE_PASSWORD
 keyAlias=docviewer
 keyPassword=YOUR_KEY_PASSWORD

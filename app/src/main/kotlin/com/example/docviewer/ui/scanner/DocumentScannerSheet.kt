@@ -43,13 +43,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,11 +105,12 @@ fun DocumentScannerDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var scanMode by remember { mutableStateOf(ScanMode.DOCUMENT) }
+    var scanModeName by rememberSaveable { mutableStateOf(ScanMode.DOCUMENT.name) }
+    val scanMode = runCatching { ScanMode.valueOf(scanModeName) }.getOrDefault(ScanMode.DOCUMENT)
     var stage by remember { mutableStateOf(ScannerStage.CAPTURE) }
     var isProcessing by remember { mutableStateOf(false) }
 
-    // Raw bitmap currently being cropped
+    // Raw bitmap currently being cropped (never call .recycle() manually on Compose-rendered Bitmaps)
     var pendingRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var detectedQuad by remember { mutableStateOf(DocumentQuad.defaultInset()) }
     var selectedFilter by remember { mutableStateOf(ScanEnhanceFilter.MAGIC_ENHANCE) }
@@ -118,24 +119,13 @@ fun DocumentScannerDialog(
     // - DOCUMENT mode: 1..N scanned pages
     // - ID_CARD_TWO_SIDES mode: frontBitmap + backBitmap -> composed into single A4 sheet
     val documentPages = remember { mutableStateListOf<Bitmap>() }
+    var reviewPageIndex by remember { mutableIntStateOf(0) }
     var idFrontBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var idBackBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var composedIdBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    // Which side of ID card is currently being captured (0 = Front, 1 = Back)
-    var capturingIdSide by remember { mutableIntStateOf(0) }
-
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            pendingRawBitmap?.recycle()
-            documentPages.forEach { runCatching { it.recycle() } }
-            documentPages.clear()
-            idFrontBitmap?.recycle()
-            idBackBitmap?.recycle()
-            composedIdBitmap?.recycle()
-        }
-    }
+    // Persist across low-RAM Activity recreation when launching the system Camera app
+    var capturingIdSide by rememberSaveable { mutableIntStateOf(0) }
+    var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun loadCapturedUri(uri: Uri) {
         isProcessing = true
@@ -152,7 +142,6 @@ fun DocumentScannerDialog(
                 runCatching { DocumentEdgeScanner.detectDocumentQuad(loaded) }
                     .getOrDefault(DocumentQuad.defaultInset())
             }
-            pendingRawBitmap?.recycle()
             pendingRawBitmap = loaded
             detectedQuad = quad
             isProcessing = false
@@ -163,10 +152,10 @@ fun DocumentScannerDialog(
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success: Boolean ->
-        val uri = pendingCameraUri
-        pendingCameraUri = null
-        if (success && uri != null) {
-            loadCapturedUri(uri)
+        val uriStr = pendingCameraUriStr
+        pendingCameraUriStr = null
+        if (success && !uriStr.isNullOrBlank()) {
+            loadCapturedUri(Uri.parse(uriStr))
         }
     }
 
@@ -181,7 +170,7 @@ fun DocumentScannerDialog(
     fun launchCamera() {
         runCatching {
             val uri = createTempCaptureUri(context)
-            pendingCameraUri = uri
+            pendingCameraUriStr = uri.toString()
             takePictureLauncher.launch(uri)
         }.onFailure {
             Toast.makeText(context, "Camera unavailable on this device. Try Pick from Gallery.", Toast.LENGTH_SHORT).show()
@@ -198,12 +187,10 @@ fun DocumentScannerDialog(
             val cropped = withContext(Dispatchers.Default) {
                 DocumentEdgeScanner.warpPerspectiveCrop(raw, quad, isIdCard = isId, filter = filter)
             }
-            pendingRawBitmap?.recycle()
             pendingRawBitmap = null
 
             if (isId) {
                 if (capturingIdSide == 0) {
-                    idFrontBitmap?.recycle()
                     idFrontBitmap = cropped
                     capturingIdSide = 1
                     isProcessing = false
@@ -211,21 +198,18 @@ fun DocumentScannerDialog(
                         val composed = withContext(Dispatchers.Default) {
                             DocumentEdgeScanner.composeTwoSideIdCardSheet(cropped, idBackBitmap!!)
                         }
-                        composedIdBitmap?.recycle()
                         composedIdBitmap = composed
                         ScannerStage.REVIEW
                     } else {
                         ScannerStage.CAPTURE
                     }
                 } else {
-                    idBackBitmap?.recycle()
                     idBackBitmap = cropped
                     val front = idFrontBitmap
                     if (front != null) {
                         val composed = withContext(Dispatchers.Default) {
                             DocumentEdgeScanner.composeTwoSideIdCardSheet(front, cropped)
                         }
-                        composedIdBitmap?.recycle()
                         composedIdBitmap = composed
                         isProcessing = false
                         stage = ScannerStage.REVIEW
@@ -237,6 +221,7 @@ fun DocumentScannerDialog(
                 }
             } else {
                 documentPages.add(cropped)
+                reviewPageIndex = documentPages.lastIndex
                 isProcessing = false
                 stage = ScannerStage.REVIEW
             }
@@ -246,6 +231,7 @@ fun DocumentScannerDialog(
     fun buildAndEmitOutput(consumer: (ScanOutputResult) -> Unit) {
         isProcessing = true
         val isId = scanMode == ScanMode.ID_CARD_TWO_SIDES
+        val selectedDocIdx = reviewPageIndex
         scope.launch {
             val result = withContext(Dispatchers.Default) {
                 if (isId) {
@@ -258,12 +244,14 @@ fun DocumentScannerDialog(
                     )
                 } else {
                     if (documentPages.isEmpty()) return@withContext null
+                    val safeIdx = selectedDocIdx.coerceIn(0, documentPages.lastIndex)
                     val jpegs = documentPages.map { DocumentEdgeScanner.bitmapToJpegBytes(it, 90) }
-                    val png = DocumentEdgeScanner.bitmapToPngBytes(documentPages.first())
+                    val png = DocumentEdgeScanner.bitmapToPngBytes(documentPages[safeIdx])
+                    val title = if (documentPages.size > 1) "Scanned_Page_${safeIdx + 1}" else "Scanned_Document"
                     ScanOutputResult(
                         pageJpegBytes = jpegs,
                         primaryPngBytes = png,
-                        title = "Scanned_Document",
+                        title = title,
                         isTwoSideIdCard = false,
                     )
                 }
@@ -337,7 +325,7 @@ fun DocumentScannerDialog(
                                         selected = scanMode == mode,
                                         onClick = {
                                             if (scanMode != mode) {
-                                                scanMode = mode
+                                                scanModeName = mode.name
                                                 capturingIdSide = 0
                                             }
                                         },
@@ -530,7 +518,6 @@ fun DocumentScannerDialog(
                                 ) {
                                     OutlinedButton(
                                         onClick = {
-                                            pendingRawBitmap?.recycle()
                                             pendingRawBitmap = null
                                             stage = ScannerStage.CAPTURE
                                         },
@@ -557,10 +544,11 @@ fun DocumentScannerDialog(
                     }
 
                     ScannerStage.REVIEW -> {
+                        val safeReviewIdx = if (documentPages.isEmpty()) 0 else reviewPageIndex.coerceIn(0, documentPages.lastIndex)
                         val previewBitmap = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
                             composedIdBitmap
                         } else {
-                            documentPages.lastOrNull()
+                            documentPages.getOrNull(safeReviewIdx)
                         }
 
                         Column(
@@ -585,9 +573,45 @@ fun DocumentScannerDialog(
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(340.dp)
+                                            .height(320.dp)
                                             .padding(6.dp),
                                     )
+                                }
+                            }
+
+                            if (scanMode == ScanMode.DOCUMENT && documentPages.size > 1) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    TextButton(
+                                        enabled = safeReviewIdx > 0,
+                                        onClick = { reviewPageIndex = (safeReviewIdx - 1).coerceAtLeast(0) },
+                                    ) { Text("Prev") }
+                                    Text(
+                                        text = "Page ${safeReviewIdx + 1} of ${documentPages.size}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Row {
+                                        TextButton(
+                                            enabled = safeReviewIdx < documentPages.lastIndex,
+                                            onClick = { reviewPageIndex = (safeReviewIdx + 1).coerceAtMost(documentPages.lastIndex) },
+                                        ) { Text("Next") }
+                                        TextButton(
+                                            onClick = {
+                                                documentPages.removeAt(safeReviewIdx)
+                                                if (documentPages.isEmpty()) {
+                                                    stage = ScannerStage.CAPTURE
+                                                } else {
+                                                    reviewPageIndex = safeReviewIdx.coerceAtMost(documentPages.lastIndex)
+                                                }
+                                            },
+                                        ) {
+                                            Text("Remove", color = MaterialTheme.colorScheme.error)
+                                        }
+                                    }
                                 }
                             }
 

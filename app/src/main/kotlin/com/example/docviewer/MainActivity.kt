@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -103,7 +104,7 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
     val exportStatus by viewModel.exportStatus.collectAsStateWithLifecycle()
     val sharePayload by viewModel.sharePayload.collectAsStateWithLifecycle()
     var showHomePaywall by remember { mutableStateOf(false) }
-    var showHomeScanner by remember { mutableStateOf(false) }
+    var showHomeScanner by rememberSaveable { mutableStateOf(false) }
     var pendingHomeScan by remember { mutableStateOf<ScanOutputResult?>(null) }
     var pendingHomeScanAsImage by remember { mutableStateOf(false) }
     var pendingHomeUris by remember { mutableStateOf<List<Uri>>(emptyList()) }

@@ -152,7 +152,14 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         readingPrefs.updateLanguage(language)
     }
 
+    private fun requireProOrNotice(): Boolean {
+        if (isPro.value) return true
+        _exportStatus.value = "DocViewer Pro is required for this feature."
+        return false
+    }
+
     fun createNewDocument(type: DocumentType, rawTitle: String) {
+        if (!requireProOrNotice()) return
         activeLoadJob?.cancel()
         cleanupActivePdfCache()
         clearEditHistory()
@@ -293,6 +300,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun savePosition(uriString: String, primaryIndex: Int, secondaryIndex: Int = 0, label: String) {
+        if (uriString.startsWith("draft://")) return
         progressRepo.saveLastPosition(
             uriString,
             SavedPosition(
@@ -304,6 +312,10 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleBookmark(uriString: String, primaryIndex: Int, secondaryIndex: Int = 0, label: String) {
+        if (uriString.startsWith("draft://")) {
+            _exportStatus.value = "Save this new document first to add bookmarks."
+            return
+        }
         val updated = progressRepo.toggleBookmark(uriString, primaryIndex, secondaryIndex, label)
         val loaded = _viewerState.value as? ViewerUiState.Loaded
         if (loaded != null && loaded.item.uriString == uriString) {
@@ -312,6 +324,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun removeBookmark(uriString: String, bookmarkId: String) {
+        if (uriString.startsWith("draft://")) return
         val updated = progressRepo.removeBookmark(uriString, bookmarkId)
         val loaded = _viewerState.value as? ViewerUiState.Loaded
         if (loaded != null && loaded.item.uriString == uriString) {
@@ -320,6 +333,10 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun toggleStar(uriString: String) {
+        if (uriString.startsWith("draft://")) {
+            _exportStatus.value = "Save this new document first to star it."
+            return
+        }
         val newStarred = recentRepo.toggleStar(uriString)
         val loaded = _viewerState.value as? ViewerUiState.Loaded
         if (loaded != null && loaded.item.uriString == uriString) {
@@ -694,6 +711,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         pdfCurrentPage0Based: Int = 0,
         signature: SignaturePayload? = null,
     ) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Exporting (${action.title})..."
@@ -742,6 +760,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         pdfCurrentPage0Based: Int = 0,
         signature: SignaturePayload? = null,
     ) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Preparing ${action.extension.uppercase()} to share..."
@@ -781,6 +800,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun convertImagesToPdfToUri(imageUris: List<Uri>, outputUri: Uri) {
+        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Creating PDF from ${imageUris.size} image(s)..."
         viewModelScope.launch {
@@ -800,6 +820,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareImagesAsPdf(imageUris: List<Uri>) {
+        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Creating PDF from ${imageUris.size} image(s)..."
         viewModelScope.launch {
@@ -824,6 +845,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun mergePdfsToUri(pdfUris: List<Uri>, outputUri: Uri) {
+        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Merging ${pdfUris.size} PDF files..."
         viewModelScope.launch {
@@ -843,6 +865,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareMergedPdfs(pdfUris: List<Uri>) {
+        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Merging ${pdfUris.size} PDF files..."
         viewModelScope.launch {
@@ -867,6 +890,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun saveScanAsPdfToUri(scan: ScanOutputResult, outputUri: Uri) {
+        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Saving scanned PDF..."
         viewModelScope.launch {
@@ -886,6 +910,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun saveScanAsImageToUri(scan: ScanOutputResult, outputUri: Uri) {
+        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Saving scanned image..."
         viewModelScope.launch {
@@ -906,6 +931,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareScanAsPdf(scan: ScanOutputResult) {
+        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Preparing scanned PDF to share..."
         viewModelScope.launch {
@@ -930,6 +956,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareScanAsImage(scan: ScanOutputResult) {
+        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Preparing scanned image to share..."
         viewModelScope.launch {
@@ -954,6 +981,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun attachScanToCurrentDocument(scan: ScanOutputResult) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val label = if (scan.isTwoSideIdCard) "ID Card (Front & Back)" else "Scanned Document"
 

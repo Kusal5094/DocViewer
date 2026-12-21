@@ -14,12 +14,12 @@
 
 Anyone can download and install the ready-to-use APK directly on an Android device:
 
-- **Direct APK Download**: [**Download DocViewer v1.4.0 (`DocViewer-v1.4.0.apk`, ~2.0 MB)**](releases/DocViewer-v1.4.0.apk?raw=true)
+- **Direct APK Download**: [**Download DocViewer v1.4.1 (`DocViewer-v1.4.1.apk`, ~2.0 MB)**](releases/DocViewer-v1.4.1.apk?raw=true)
 - **Website & Privacy Policy**: [DocViewer Homepage](https://kusal5094.github.io/DocViewer/) • [Privacy Policy](https://kusal5094.github.io/DocViewer/privacy-policy.html) • [Security Policy](SECURITY.md)
 - **Releases Page**: Check the [GitHub Releases](../../releases) tab for tagged builds.
 
 ### Installation Steps
-1. Tap the download link above on your Android phone to download `DocViewer-v1.4.0.apk`.
+1. Tap the download link above on your Android phone to download `DocViewer-v1.4.1.apk`.
 2. Open the downloaded file from your Notifications or Files app.
 3. If prompted, allow **Install unknown apps** for your browser or file manager, then tap **Install**.
 
@@ -83,7 +83,7 @@ DocViewer/
 ├── docs/
 │   └── privacy-policy.html            # Play Store Privacy Policy (GitHub Pages ready)
 ├── releases/
-│   └── DocViewer-v1.4.0.apk           # Ready-to-install signed Android APK
+│   └── DocViewer-v1.4.1.apk           # Ready-to-install signed Android APK
 ├── PLAY_STORE_RELEASE.md              # Step-by-step Play Store signing & launch guide
 ├── app/
 │   ├── proguard-rules.pro
@@ -155,8 +155,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 Push a version tag to automatically build and publish an official GitHub Release with the APK attached:
 
 ```bash
-git tag v1.4.0
-git push origin v1.4.0
+git tag v1.4.1
+git push origin v1.4.1
 ```
 
 ## License
