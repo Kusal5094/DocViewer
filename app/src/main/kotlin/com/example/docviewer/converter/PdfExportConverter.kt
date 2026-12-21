@@ -437,10 +437,11 @@ object PdfExportConverter {
                         renderer.openPage(idx).use { srcPage ->
                             val w = srcPage.width.coerceAtLeast(1)
                             val h = srcPage.height.coerceAtLeast(1)
-                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.05f)
                             val bmpW = (w * scale).toInt().coerceAtLeast(1)
                             val bmpH = (h * scale).toInt().coerceAtLeast(1)
-                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+                            // PdfRenderer.Page.render() requires ARGB_8888 on Android
+                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                             try {
                                 bmp.eraseColor(Color.WHITE)
                                 srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
@@ -475,7 +476,7 @@ object PdfExportConverter {
                 renderer.openPage(safeIdx).use { page ->
                     val w = page.width.coerceAtLeast(1)
                     val h = page.height.coerceAtLeast(1)
-                    val scale = minOf(2f, 2200f / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                    val scale = minOf(2f, 2200f / maxOf(w, h).toFloat()).coerceAtLeast(0.05f)
                     val bmpW = (w * scale).toInt().coerceAtLeast(1)
                     val bmpH = (h * scale).toInt().coerceAtLeast(1)
                     val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
@@ -589,10 +590,10 @@ object PdfExportConverter {
                                 renderer.openPage(idx).use { srcPage ->
                                     val w = srcPage.width.coerceAtLeast(1)
                                     val h = srcPage.height.coerceAtLeast(1)
-                                    val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                                    val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.05f)
                                     val bmpW = (w * scale).toInt().coerceAtLeast(1)
                                     val bmpH = (h * scale).toInt().coerceAtLeast(1)
-                                    val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+                                    val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                                     try {
                                         bmp.eraseColor(Color.WHITE)
                                         srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
@@ -648,10 +649,11 @@ object PdfExportConverter {
                         renderer.openPage(idx).use { srcPage ->
                             val w = srcPage.width.coerceAtLeast(1)
                             val h = srcPage.height.coerceAtLeast(1)
-                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.05f)
                             val bmpW = (w * scale).toInt().coerceAtLeast(1)
                             val bmpH = (h * scale).toInt().coerceAtLeast(1)
-                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+                            // PdfRenderer.Page.render() requires ARGB_8888 on Android
+                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                             try {
                                 bmp.eraseColor(Color.WHITE)
                                 srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
@@ -762,10 +764,11 @@ object PdfExportConverter {
                         renderer.openPage(idx).use { srcPage ->
                             val w = srcPage.width.coerceAtLeast(1)
                             val h = srcPage.height.coerceAtLeast(1)
-                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.05f)
                             val bmpW = (w * scale).toInt().coerceAtLeast(1)
                             val bmpH = (h * scale).toInt().coerceAtLeast(1)
-                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+                            // PdfRenderer.Page.render() requires ARGB_8888 on Android
+                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                             try {
                                 bmp.eraseColor(Color.WHITE)
                                 srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)

@@ -803,9 +803,14 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
 
                 val cur = _viewerState.value as? ViewerUiState.Loaded
                 if (cur != null && isNativeSave && cur.item.uriString == loaded.item.uriString) {
+                    val savedType = when (action) {
+                        ExportAction.SHEET_TO_XLS -> DocumentType.XLS
+                        ExportAction.SHEET_TO_XLSX -> DocumentType.XLSX
+                        else -> cur.item.type
+                    }
                     val updatedItem = if (cur.item.uriString.startsWith("draft://")) {
                         val resolved = recentRepo.resolveDocumentItem(outputUri, takePersistablePermission = true)
-                            .copy(type = cur.item.type)
+                            .copy(type = savedType)
                         recentRepo.recordOpened(resolved)
                         resolved
                     } else {
@@ -817,6 +822,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     _viewerState.value = cur.copy(
                         item = updatedItem,
+                        startInEditMode = false,
                         hasUnsavedEdits = if (contentStillMatches && !sheetHasUnembeddedScans) false else cur.hasUnsavedEdits,
                     )
                 }

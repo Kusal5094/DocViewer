@@ -217,7 +217,7 @@ fun PdfViewer(
             val baseWidthDp = (maxWidth - 24.dp).coerceAtLeast(240.dp)
             val zoomedWidthDp = baseWidthDp * zoomScale
             val targetRenderWidthPx = remember(baseWidthDp, density) {
-                with(density) { (baseWidthDp * 2.0f).roundToPx().coerceIn(900, 2200) }
+                with(density) { (baseWidthDp * 2.0f).roundToPx().coerceIn(800, 1800) }
             }
 
             val latestZoomScale by androidx.compose.runtime.rememberUpdatedState(zoomScale)
@@ -257,7 +257,7 @@ fun PdfViewer(
                         isDisposed = isDisposed,
                         bitmapCache = bitmapCache,
                         targetWidthPx = targetRenderWidthPx,
-                        invertColors = readingTheme.invertPdf,
+                        readingTheme = readingTheme,
                         modifier = Modifier.width(zoomedWidthDp),
                     )
                 }
@@ -385,9 +385,10 @@ private fun PdfPageCard(
     isDisposed: AtomicBoolean,
     bitmapCache: LruCache<Int, Bitmap>,
     targetWidthPx: Int,
-    invertColors: Boolean,
+    readingTheme: ReadingTheme,
     modifier: Modifier = Modifier,
 ) {
+    val invertColors = readingTheme.invertPdf
     var renderedBitmap by remember(cacheKey, pageIndex) { mutableStateOf(bitmapCache.get(pageIndex)) }
     var aspectRatio by remember(cacheKey, pageIndex) { mutableStateOf(595f / 842f) }
     var renderFailed by remember(cacheKey, pageIndex) { mutableStateOf(false) }
@@ -409,8 +410,9 @@ private fun PdfPageCard(
                     renderer.openPage(pageIndex).use { page ->
                         val ratio = page.width.toFloat() / page.height.toFloat().coerceAtLeast(1f)
                         val width = targetWidthPx
-                        val height = (width / ratio).toInt().coerceIn(200, 3400)
-                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
+                        val height = (width / ratio).toInt().coerceIn(200, 3200)
+                        // PdfRenderer.Page.render() requires ARGB_8888 on Android
+                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         bitmap.eraseColor(AndroidColor.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bitmapCache.put(pageIndex, bitmap)
@@ -458,19 +460,24 @@ private fun PdfPageCard(
                             Text(
                                 text = "Could not render Page ${pageIndex + 1}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (invertColors) Color.LightGray else Color.Gray,
+                                color = readingTheme.secondaryText,
                             )
                             Spacer(modifier = Modifier.height(6.dp))
-                            TextButton(onClick = { retryCounter++ }) {
+                            TextButton(
+                                onClick = { retryCounter++ },
+                                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                    contentColor = readingTheme.accent,
+                                ),
+                            ) {
                                 Text("Retry")
                             }
                         } else {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(color = readingTheme.accent)
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = "Page ${pageIndex + 1}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (invertColors) Color.LightGray else Color.Gray,
+                                color = readingTheme.secondaryText,
                             )
                         }
                     }

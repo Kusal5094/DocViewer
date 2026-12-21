@@ -40,6 +40,17 @@ object OoxmlUtils {
                     val normalizedName = normalizePath(entry.name)
                     val ext = normalizedName.substringAfterLast('.', "").lowercase()
                     if (ext in SKIPPED_BINARY_EXTENSIONS || normalizedName.contains("/embeddings/", ignoreCase = true)) {
+                        // Drain skipped entries with byte counting so a crafted .bin/.ole ZIP bomb cannot spin CPU
+                        while (true) {
+                            val read = zis.read(buffer)
+                            if (read <= 0) break
+                            totalBytes += read
+                            if (totalBytes > MAX_TOTAL_BYTES) {
+                                throw IllegalArgumentException(
+                                    "This file is too large to unpack safely on mobile (exceeds 120 MB uncompressed)."
+                                )
+                            }
+                        }
                         zis.closeEntry()
                         continue
                     }
@@ -71,13 +82,8 @@ object OoxmlUtils {
     }
 
     fun parseXml(bytes: ByteArray): Document {
-        // Explicit DTD/ENTITY guard because Android's Harmony parser ignores Xerces disallow-doctype-decl
-        val headerSample = String(bytes, 0, minOf(bytes.size, 8192), Charsets.UTF_8)
-        if (headerSample.contains("<!DOCTYPE", ignoreCase = true) ||
-            headerSample.contains("<!ENTITY", ignoreCase = true)
-        ) {
-            throw SecurityException("XML DTD/ENTITY declarations are blocked for security.")
-        }
+        // Reject DTD/ENTITY across full prolog (handles >8 KB comment padding and UTF-16 BOMs)
+        rejectXmlDoctypeOrEntity(bytes)
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
             runCatching { isExpandEntityReferences = false }
@@ -93,6 +99,51 @@ object OoxmlUtils {
             setEntityResolver { _, _ -> InputSource(StringReader("")) }
         }
         return builder.parse(ByteArrayInputStream(bytes))
+    }
+
+    private fun rejectXmlDoctypeOrEntity(bytes: ByteArray) {
+        if (bytes.size >= 4) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            val b2 = bytes[2].toInt() and 0xFF
+            val b3 = bytes[3].toInt() and 0xFF
+            if ((b0 == 0x00 && b1 == 0x00 && b2 == 0xFE && b3 == 0xFF) ||
+                (b0 == 0xFF && b1 == 0xFE && b2 == 0x00 && b3 == 0x00)
+            ) {
+                throw SecurityException("Unsupported UTF-32 XML encoding.")
+            }
+        }
+        val charset = when {
+            bytes.size >= 2 && (bytes[0].toInt() and 0xFF) == 0xFF && (bytes[1].toInt() and 0xFF) == 0xFE -> Charsets.UTF_16LE
+            bytes.size >= 2 && (bytes[0].toInt() and 0xFF) == 0xFE && (bytes[1].toInt() and 0xFF) == 0xFF -> Charsets.UTF_16BE
+            else -> Charsets.UTF_8
+        }
+        val text = String(bytes, charset)
+        var i = if (text.isNotEmpty() && text[0] == '\uFEFF') 1 else 0
+        val len = text.length
+        while (i < len) {
+            while (i < len && text[i].isWhitespace()) i++
+            if (i >= len || text[i] != '<') break
+            if (i + 1 >= len) break
+            when (text[i + 1]) {
+                '?' -> {
+                    val end = text.indexOf("?>", i + 2)
+                    if (end < 0) break
+                    i = end + 2
+                }
+                '!' -> {
+                    if (text.startsWith("<!--", i)) {
+                        val end = text.indexOf("-->", i + 4)
+                        if (end < 0) break
+                        i = end + 3
+                    } else {
+                        // Any non-comment <! declaration in XML prolog (<!DOCTYPE, <!ENTITY, etc.) is blocked
+                        throw SecurityException("XML DTD/ENTITY declarations are blocked for security.")
+                    }
+                }
+                else -> break // Reached root start element
+            }
+        }
     }
 
     private fun DocumentBuilderFactory.setFeatureSafely(feature: String, value: Boolean) {

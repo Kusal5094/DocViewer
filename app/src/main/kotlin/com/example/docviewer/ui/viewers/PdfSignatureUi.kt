@@ -168,7 +168,7 @@ fun PdfSignatureDialog(
                         Text(
                             text = "Draw your signature here",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFF9CA3AF),
+                            color = Color(0xFF5F6368),
                             modifier = Modifier.align(Alignment.Center),
                         )
                     }

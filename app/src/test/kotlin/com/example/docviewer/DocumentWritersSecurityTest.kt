@@ -86,14 +86,21 @@ class DocumentWritersSecurityTest {
         OoxmlUtils.parseXml(xxe.toByteArray(Charsets.UTF_8))
     }
 
+    @Test(expected = SecurityException::class)
+    fun `OoxmlUtils parseXml blocks UTF-16LE and over 8KB comment-padded DOCTYPE`() {
+        val padded = """<?xml version="1.0"?><!-- ${"x".repeat(9000)} --><!DOCTYPE foo><root/>"""
+        val bom = byteArrayOf(0xFF.toByte(), 0xFE.toByte())
+        OoxmlUtils.parseXml(bom + padded.toByteArray(Charsets.UTF_16LE))
+    }
+
     @Test
-    fun `XlsParser linear HTML parser extracts table without regex backtracking`() {
-        val html = "<table><tr><th>Item</th><th>Qty</th></tr><tr><td>Pen</td><td>5</td></tr>" +
+    fun `XlsParser linear HTML parser handles Unicode expanding chars like Turkish I without crash`() {
+        val html = "<table><tr><th>İstanbul</th><th>Qty</th></tr><tr><td>İzmir</td><td>5</td></tr>" +
             "<tr><td>Unclosed".repeat(200) + "</table>"
         val sheet = XlsParser.parse(ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
         assertEquals(1, sheet.sheets.size)
-        assertEquals("Item", sheet.sheets[0].rows[0].cells[0])
-        assertEquals("Pen", sheet.sheets[0].rows[1].cells[0])
+        assertEquals("İstanbul", sheet.sheets[0].rows[0].cells[0])
+        assertEquals("İzmir", sheet.sheets[0].rows[1].cells[0])
         assertTrue(sheet.sheets[0].rows.size >= 2)
     }
 }

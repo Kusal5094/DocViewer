@@ -83,6 +83,8 @@ import com.example.docviewer.scanner.NormalizedPoint
 import com.example.docviewer.scanner.ScanEnhanceFilter
 import com.example.docviewer.scanner.ScanMode
 import com.example.docviewer.ui.AppIcons
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -170,7 +172,8 @@ fun DocumentScannerDialog(
 
     fun cleanupAndDismiss() {
         val dir = scannerSessionDir(context, sessionId)
-        scope.launch(Dispatchers.IO) { runCatching { dir.deleteRecursively() } }
+        // Detach from dialog scope so onDismiss() does not cancel cache directory deletion
+        CoroutineScope(Dispatchers.IO).launch { runCatching { dir.deleteRecursively() } }
         onDismiss()
     }
 
@@ -217,6 +220,8 @@ fun DocumentScannerDialog(
                 pendingRawBitmap = loaded
                 detectedQuad = quad
                 stageName = ScannerStage.CROP.name
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 Toast.makeText(context, "Could not process photo. Please try again.", Toast.LENGTH_SHORT).show()
             } finally {
@@ -341,6 +346,8 @@ fun DocumentScannerDialog(
                     reviewPageIndex = updated.lastIndex
                     stageName = ScannerStage.REVIEW.name
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 Toast.makeText(context, "Could not crop scan. Please try again.", Toast.LENGTH_SHORT).show()
             } finally {
@@ -415,6 +422,8 @@ fun DocumentScannerDialog(
                 } else {
                     Toast.makeText(context, "Scanned image is no longer available. Please rescan.", Toast.LENGTH_SHORT).show()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Throwable) {
                 Toast.makeText(context, "Could not prepare scanned file. Please try again.", Toast.LENGTH_SHORT).show()
             } finally {
@@ -610,7 +619,7 @@ fun DocumentScannerDialog(
                                             },
                                             label = {
                                                 Text(
-                                                    text = if (mode == ScanMode.DOCUMENT) "Document" else "ID / License (2 Sides)",
+                                                    text = if (mode == ScanMode.DOCUMENT) "Document" else "ID Card (2 Sides)",
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )

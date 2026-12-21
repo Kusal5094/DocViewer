@@ -272,10 +272,10 @@ object XlsxParser {
             if (bd.compareTo(BigDecimal.ZERO) == 0) {
                 "0"
             } else {
-                // Guard against crafted huge exponents (e.g., 1E99999999) causing OOM in toPlainString()
-                val scale = bd.scale()
-                val intDigits = bd.precision() - scale
-                if (kotlin.math.abs(scale) <= 20 && intDigits <= 20) {
+                // Guard against crafted huge exponents (e.g., 1E99999999 or 10E2147483647) using Long math
+                val scale = bd.scale().toLong()
+                val intDigits = bd.precision().toLong() - scale
+                if (scale in -20L..20L && intDigits in -20L..20L) {
                     bd.toPlainString()
                 } else {
                     bd.toString()

@@ -332,11 +332,12 @@ fun PdfSplitRangeDialog(
     onConfirmRange: (startPage: Int, endPage: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var startStr by remember { mutableStateOf(currentPage.coerceIn(1, pageCount).toString()) }
-    var endStr by remember { mutableStateOf(pageCount.toString()) }
+    val safeMax = pageCount.coerceAtLeast(1)
+    var startStr by remember { mutableStateOf(currentPage.coerceIn(1, safeMax).toString()) }
+    var endStr by remember { mutableStateOf(safeMax.toString()) }
     val startVal = startStr.toIntOrNull()
     val endVal = endStr.toIntOrNull()
-    val valid = startVal != null && endVal != null && startVal in 1..pageCount && endVal in startVal..pageCount
+    val valid = pageCount > 0 && startVal != null && endVal != null && startVal in 1..pageCount && endVal in startVal..pageCount
 
     AlertDialog(
         onDismissRequest = onDismiss,

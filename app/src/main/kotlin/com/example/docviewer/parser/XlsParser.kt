@@ -190,7 +190,11 @@ object XlsParser {
     }
 
     private fun parseHtmlTableXls(html: String): DocumentContent.Spreadsheet {
-        val lower = html.lowercase()
+        // 1:1 ASCII-only lowercase guarantees lower.length == html.length (avoids Unicode 'İ' expansion index mismatch)
+        val lower = CharArray(html.length) { i ->
+            val c = html[i]
+            if (c in 'A'..'Z') (c.code + 32).toChar() else c
+        }.concatToString()
         val rows = ArrayList<SheetRow>()
         var maxCols = 0
         var totalRows = 0

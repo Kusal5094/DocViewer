@@ -100,10 +100,12 @@ object DocumentEdgeScanner {
         }.getOrNull() ?: ExifTransform()
 
         // 2. Probe image bounds without allocating pixel memory
+        // NOTE: decodeStream with inJustDecodeBounds=true ALWAYS returns null; do NOT chain `?: return null` on `.use {}`!
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { input ->
+        val boundsStream = context.contentResolver.openInputStream(uri) ?: return null
+        boundsStream.use { input ->
             BitmapFactory.decodeStream(input, null, bounds)
-        } ?: return null
+        }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         var sample = 1
@@ -112,15 +114,17 @@ object DocumentEdgeScanner {
         }
 
         // 3. Stream-decode downsampled bitmap directly
-        val decoded = context.contentResolver.openInputStream(uri)?.use { input ->
+        val decodeStream = context.contentResolver.openInputStream(uri) ?: return null
+        val decoded = decodeStream.use { input ->
             BitmapFactory.decodeStream(input, null, BitmapFactory.Options().apply { inSampleSize = sample })
         } ?: return null
 
         if (exifTransform.rotationDegrees == 0 && !exifTransform.flipHorizontal) return decoded
 
+        // Apply rotation before horizontal flip so EXIF orientations 5 (Transpose) & 7 (Transverse) orient upright
         val matrix = Matrix().apply {
-            if (exifTransform.flipHorizontal) postScale(-1f, 1f)
             if (exifTransform.rotationDegrees != 0) postRotate(exifTransform.rotationDegrees.toFloat())
+            if (exifTransform.flipHorizontal) postScale(-1f, 1f)
         }
         return try {
             val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)

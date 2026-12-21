@@ -39,8 +39,8 @@ android {
     applicationId = "com.kusal.docviewer"
     minSdk = 24
     targetSdk = 35
-    versionCode = 9
-    versionName = "1.4.3"
+    versionCode = 10
+    versionName = "1.4.4"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     val directEnabled = !isPlayStoreBuild
@@ -143,13 +143,24 @@ kotlin {
 }
 
 gradle.taskGraph.whenReady {
-  val buildingSignedRelease = allTasks.any {
-    it.name.equals("assembleRelease", ignoreCase = true) ||
-      it.name.equals("bundleRelease", ignoreCase = true)
-  }
-  if (buildingSignedRelease && keystoreProps.getProperty("storeFile").isNullOrBlank()) {
+  val buildingAssembleRelease = allTasks.any { it.name.equals("assembleRelease", ignoreCase = true) }
+  val buildingBundleRelease = allTasks.any { it.name.equals("bundleRelease", ignoreCase = true) }
+  if ((buildingAssembleRelease || buildingBundleRelease) && keystoreProps.getProperty("storeFile").isNullOrBlank()) {
     throw GradleException(
       "Missing keystore.properties for release build! Refusing to sign a release build with the debug keystore."
+    )
+  }
+  val allowDirectBundle = (project.findProperty("allowDirectBundle") as? String)?.toBoolean() == true
+  if (buildingBundleRelease && !isPlayStoreBuild && !allowDirectBundle) {
+    throw GradleException(
+      "bundleRelease must be invoked with -PplayStore=true so off-Play bank transfer & ANDROID_ID code are stripped for Google Play review."
+    )
+  }
+  if (buildingAssembleRelease && hasPrivateProSource && !isPlayStoreBuild &&
+    proProps.getProperty("activationPublicKey").isNullOrBlank()
+  ) {
+    throw GradleException(
+      "Missing activationPublicKey in pro_release.properties for Direct Pro release APK."
     )
   }
 }

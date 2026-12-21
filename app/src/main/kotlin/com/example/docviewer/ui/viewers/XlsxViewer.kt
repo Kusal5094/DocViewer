@@ -136,11 +136,16 @@ fun XlsxViewer(
     var inlineFormulaDraft by remember(selectedCell?.ref) { mutableStateOf(selectedCell?.value.orEmpty()) }
     var inlineEditActive by remember(documentKey, safeIndex, isEditing) { mutableStateOf(isEditing) }
 
-    // Keep formula bar synced if Undo/Redo modifies the selected cell externally
+    // Keep formula bar synced (or cleared if row deleted) when Undo/Redo modifies the active sheet
     LaunchedEffect(activeSheet) {
         val sel = selectedCell ?: return@LaunchedEffect
-        val latestVal = activeSheet.rows.firstOrNull { it.rowNumber == sel.rowNumber }
-            ?.cells?.getOrElse(sel.colIndex) { "" } ?: ""
+        val row = activeSheet.rows.firstOrNull { it.rowNumber == sel.rowNumber }
+        if (row == null) {
+            selectedCell = null
+            inlineFormulaDraft = ""
+            return@LaunchedEffect
+        }
+        val latestVal = row.cells.getOrElse(sel.colIndex) { "" }
         if (latestVal != sel.value) {
             selectedCell = sel.copy(value = latestVal)
             inlineFormulaDraft = latestVal
@@ -393,7 +398,7 @@ fun XlsxViewer(
                         Icon(
                             imageVector = AppIcons.AttachFile,
                             contentDescription = null,
-                            tint = DocumentType.XLSX.accentColor,
+                            tint = readingTheme.accent,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
@@ -402,10 +407,17 @@ fun XlsxViewer(
                             fontWeight = FontWeight.SemiBold,
                             color = readingTheme.text,
                         )
+                        val attachedChipColors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            containerColor = readingTheme.surface,
+                            labelColor = readingTheme.text,
+                            selectedContainerColor = readingTheme.accent,
+                            selectedLabelColor = readingTheme.onAccent,
+                        )
                         content.attachedScans.forEach { scan ->
                             FilterChip(
                                 selected = false,
                                 onClick = { previewAttachedScan = scan },
+                                colors = attachedChipColors,
                                 label = { Text(scan.label, style = MaterialTheme.typography.labelSmall) },
                             )
                         }
@@ -989,16 +1001,17 @@ private fun SpreadsheetRowItem(
                 Box(
                     modifier = Modifier
                         .width(columnWidths[col])
+                        .fillMaxHeight()
                         .then(
                             if (isSelected) {
-                                Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                                Modifier.background(readingTheme.accent.copy(alpha = 0.2f))
                             } else {
                                 Modifier
                             }
                         )
                         .border(
                             width = if (isSelected) 1.5.dp else 0.5.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else borderColor,
+                            color = if (isSelected) readingTheme.accent else borderColor,
                         )
                         .clickable {
                             onSelectCell(SelectedCellInfo(cellRef, row.rowNumber, col, value))

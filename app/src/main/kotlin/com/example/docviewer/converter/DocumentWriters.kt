@@ -386,7 +386,8 @@ object DocumentWriters {
                         shapes.append("</a:tblGrid>")
                         for (row in el.rows) {
                             shapes.append("""<a:tr h="370840">""")
-                            for (cell in row) {
+                            for (c in 0 until maxCols) {
+                                val cell = row.getOrElse(c) { "" }
                                 shapes.append("<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>")
                                 for (line in cell.split('\n')) {
                                     shapes.append("<a:p><a:r><a:t>${escapeXml(line)}</a:t></a:r></a:p>")

@@ -24,22 +24,38 @@ object DocumentLoader {
         val scheme = uri.scheme?.lowercase() ?: return false
         if (scheme != "content" && scheme != "file") return false
         val ownAuthority = "${context.packageName}.fileprovider"
-        if (scheme == "content" && uri.authority.equals(ownAuthority, ignoreCase = true)) {
-            return false
+        if (scheme == "content") {
+            val rawAuthority = uri.authority?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            // Strip multi-user "<userId>@" prefix and optional ":port" before checking provider ownership
+            val normalizedAuthority = rawAuthority.substringAfterLast('@').substringBefore(':')
+            if (normalizedAuthority.equals(ownAuthority, ignoreCase = true)) {
+                return false
+            }
+            val provider = runCatching {
+                context.packageManager.resolveContentProvider(normalizedAuthority, 0)
+            }.getOrNull()
+            if (provider?.packageName == context.packageName) {
+                return false
+            }
         }
         if (scheme == "file") {
             val rawPath = uri.path ?: return false
             val canonical = runCatching { File(rawPath).canonicalPath }.getOrNull() ?: return false
+            if (canonical.startsWith("/proc/") || canonical == "/proc") return false
             val blockedRoots = buildList {
                 runCatching { context.dataDir.canonicalPath }.getOrNull()?.let { add(it) }
                 runCatching { context.filesDir.canonicalPath }.getOrNull()?.let { add(it) }
                 runCatching { context.cacheDir.canonicalPath }.getOrNull()?.let { add(it) }
+                runCatching { context.externalCacheDir?.canonicalPath }.getOrNull()?.let { add(it) }
+                runCatching { context.getExternalFilesDir(null)?.canonicalPath }.getOrNull()?.let { add(it) }
                 add("/data/data/${context.packageName}")
             }
             if (blockedRoots.any { root -> canonical == root || canonical.startsWith("$root/") || canonical.startsWith("$root\\") }) {
                 return false
             }
-            if (canonical.contains("/data/user/") && canonical.contains("/${context.packageName}")) {
+            if ((canonical.contains("/data/user/") || canonical.contains("/data/user_de/")) &&
+                canonical.contains("/${context.packageName}")
+            ) {
                 return false
             }
         }
@@ -121,10 +137,26 @@ object DocumentLoader {
             return DocumentType.XLS
         }
         if (read >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()) {
-            // Inspect ZIP entry names only (avoid decompressing the entire archive twice!)
+            // Inspect ZIP entry names only with bounded compressed stream cap (avoids ZIP-bomb stall & double-unpack)
             return runCatching {
-                openStream(context, uri).use { stream ->
-                    java.util.zip.ZipInputStream(stream).use { zis ->
+                openStream(context, uri).use { rawStream ->
+                    val cappedStream = object : InputStream() {
+                        private var remaining = 4L * 1024L * 1024L
+                        override fun read(): Int {
+                            if (remaining <= 0L) return -1
+                            val b = rawStream.read()
+                            if (b >= 0) remaining--
+                            return b
+                        }
+                        override fun read(b: ByteArray, off: Int, len: Int): Int {
+                            if (remaining <= 0L) return -1
+                            val toRead = minOf(len.toLong(), remaining).toInt()
+                            val n = rawStream.read(b, off, toRead)
+                            if (n > 0) remaining -= n
+                            return n
+                        }
+                    }
+                    java.util.zip.ZipInputStream(cappedStream).use { zis ->
                         var count = 0
                         while (count < 2_000) {
                             val entry = zis.nextEntry ?: break
