@@ -32,6 +32,7 @@ import com.example.docviewer.model.SpreadsheetSheet
 import com.example.docviewer.model.TextRun
 import com.example.docviewer.parser.DocumentLoader
 import com.example.docviewer.ui.scanner.ScanOutputResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,16 +93,32 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var activeLoadJob: Job? = null
     private var activePdfCachePath: String? = null
+    private var cleanContentRef: DocumentContent? = null
     private val undoStack = ArrayDeque<DocumentContent>()
     private val redoStack = ArrayDeque<DocumentContent>()
     private var lastEditBucketKey: String? = null
     private var lastEditTimestampMs: Long = 0L
 
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            DocumentLoader.cleanupStaleCaches(application.applicationContext)
+        }
+    }
+
     private fun clearEditHistory() {
+        cleanContentRef = null
         undoStack.clear()
         redoStack.clear()
         lastEditBucketKey = null
         lastEditTimestampMs = 0L
+    }
+
+    private fun openOutputStreamTruncated(ctx: android.content.Context, uri: Uri): java.io.OutputStream {
+        // On Android 10+ (API 29+), default "w" mode does NOT truncate existing files, leaving stale
+        // trailing bytes that corrupt overwritten ZIP/OOXML or PDF files. Always prefer "wt".
+        return runCatching { ctx.contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: ctx.contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("Could not open output file for writing.")
     }
 
     private fun recordUndoSnapshot(current: DocumentContent, bucketKey: String?) {
@@ -117,6 +134,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun undoEdit() {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         if (undoStack.isEmpty()) return
         val previous = undoStack.removeLast()
@@ -124,13 +142,14 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         lastEditBucketKey = null
         _viewerState.value = loaded.copy(
             content = previous,
-            hasUnsavedEdits = true,
+            hasUnsavedEdits = previous !== cleanContentRef,
             canUndo = undoStack.isNotEmpty(),
             canRedo = redoStack.isNotEmpty(),
         )
     }
 
     fun redoEdit() {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         if (redoStack.isEmpty()) return
         val next = redoStack.removeLast()
@@ -138,7 +157,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         lastEditBucketKey = null
         _viewerState.value = loaded.copy(
             content = next,
-            hasUnsavedEdits = true,
+            hasUnsavedEdits = next !== cleanContentRef,
             canUndo = undoStack.isNotEmpty(),
             canRedo = redoStack.isNotEmpty(),
         )
@@ -240,12 +259,21 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         clearEditHistory()
 
         val ctx = getApplication<Application>().applicationContext
+        if (!DocumentLoader.isSafeExternalUri(ctx, uri)) {
+            _exportStatus.value = "Blocked access to internal application storage."
+            _viewerState.value = ViewerUiState.Idle
+            return
+        }
         val item = recentRepo.resolveDocumentItem(uri, takePersistablePermission)
         _viewerState.value = ViewerUiState.Loading(item)
 
         activeLoadJob = viewModelScope.launch {
+            var loadedPdfPath: String? = null
             try {
                 val content = DocumentLoader.load(ctx, uri, item.type)
+                if (content is DocumentContent.Pdf) {
+                    loadedPdfPath = content.cacheFilePath
+                }
                 val resolvedType = when (content) {
                     is DocumentContent.Pdf -> DocumentType.PDF
                     is DocumentContent.Docx -> DocumentType.DOCX
@@ -258,7 +286,9 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
                     .copy(isStarred = recentRepo.isStarred(item.uriString))
                 if (content is DocumentContent.Pdf) {
                     activePdfCachePath = content.cacheFilePath
+                    loadedPdfPath = null
                 }
+                cleanContentRef = content
                 recentRepo.recordOpened(resolvedItem)
 
                 val savedPos = progressRepo.getLastPosition(resolvedItem.uriString)
@@ -271,7 +301,11 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
                     resumeOffer = meaningfulResume,
                     bookmarks = bookmarks,
                 )
+            } catch (e: CancellationException) {
+                loadedPdfPath?.let { path -> runCatching { File(path).delete() } }
+                throw e
             } catch (e: Exception) {
+                loadedPdfPath?.let { path -> runCatching { File(path).delete() } }
                 _viewerState.value = ViewerUiState.Error(
                     item = item,
                     message = e.message ?: "Failed to open document.",
@@ -355,6 +389,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
             is ViewerUiState.Loading -> state.item
             ViewerUiState.Idle -> null
         } ?: return
+        if (item.uriString.startsWith("draft://")) return
         openUri(Uri.parse(item.uriString), takePersistablePermission = false)
     }
 
@@ -394,6 +429,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateDocxParagraphText(blockIndex: Int, newText: String) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val docx = loaded.content as? DocumentContent.Docx ?: return
         if (blockIndex !in docx.blocks.indices) return
@@ -422,6 +458,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addDocxBlock(headingLevel: Int = 0, isBullet: Boolean = false): Int {
+        if (!requireProOrNotice()) return -1
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return -1
         val docx = loaded.content as? DocumentContent.Docx ?: return -1
         recordUndoSnapshot(docx, bucketKey = null)
@@ -441,6 +478,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteDocxBlock(blockIndex: Int) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val docx = loaded.content as? DocumentContent.Docx ?: return
         if (blockIndex !in docx.blocks.indices) return
@@ -455,6 +493,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateDocxTableCell(blockIndex: Int, rowIndex: Int, colIndex: Int, newText: String) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val docx = loaded.content as? DocumentContent.Docx ?: return
         val table = docx.blocks.getOrNull(blockIndex) as? DocxBlock.Table ?: return
@@ -479,6 +518,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addDocxTableRow(blockIndex: Int) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val docx = loaded.content as? DocumentContent.Docx ?: return
         val table = docx.blocks.getOrNull(blockIndex) as? DocxBlock.Table ?: return
@@ -495,6 +535,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateSpreadsheetCell(sheetIndex: Int, rowNumber: Int, colIndex: Int, newValue: String) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val sheetDoc = loaded.content as? DocumentContent.Spreadsheet ?: return
         if (sheetIndex !in sheetDoc.sheets.indices) return
@@ -524,6 +565,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addSpreadsheetRow(sheetIndex: Int): Int {
+        if (!requireProOrNotice()) return -1
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return -1
         val sheetDoc = loaded.content as? DocumentContent.Spreadsheet ?: return -1
         if (sheetIndex !in sheetDoc.sheets.indices) return -1
@@ -551,24 +593,35 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updatePptxSlide(slideIndex: Int, title: String, bodyLines: List<String>, notes: String) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val pptx = loaded.content as? DocumentContent.Pptx ?: return
         if (slideIndex !in pptx.slides.indices) return
         recordUndoSnapshot(pptx, bucketKey = "pptx-$slideIndex")
         val slides = pptx.slides.toMutableList()
         val orig = slides[slideIndex]
-        val nonTextElements = orig.elements.filterNot { it is SlideElement.TextBlock }
-        val newElements = buildList {
-            if (bodyLines.isNotEmpty()) {
-                add(
-                    SlideElement.TextBlock(
-                        paragraphs = bodyLines.map { line ->
-                            SlideParagraph(runs = listOf(TextRun(line)), isBullet = true)
-                        }
+        val existingBodyLines = orig.elements.filterIsInstance<SlideElement.TextBlock>()
+            .flatMap { it.paragraphs }
+            .map { it.plainText.trimEnd() }
+            .filter { it.isNotBlank() }
+        // Only rebuild text blocks if body text actually changed, preserving bold/color/links/order
+        // when editing only Slide Title or Speaker Notes.
+        val newElements = if (bodyLines == existingBodyLines) {
+            orig.elements
+        } else {
+            val nonTextElements = orig.elements.filterNot { it is SlideElement.TextBlock }
+            buildList {
+                if (bodyLines.isNotEmpty()) {
+                    add(
+                        SlideElement.TextBlock(
+                            paragraphs = bodyLines.map { line ->
+                                SlideParagraph(runs = listOf(TextRun(line)), isBullet = true)
+                            }
+                        )
                     )
-                )
+                }
+                addAll(nonTextElements)
             }
-            addAll(nonTextElements)
         }
         slides[slideIndex] = orig.copy(
             title = title.ifBlank { null },
@@ -584,6 +637,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updatePptxTableCell(slideIndex: Int, elementIndex: Int, rowIndex: Int, colIndex: Int, newText: String) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val pptx = loaded.content as? DocumentContent.Pptx ?: return
         val slide = pptx.slides.getOrNull(slideIndex) ?: return
@@ -611,6 +665,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addPptxTableRow(slideIndex: Int, elementIndex: Int) {
+        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val pptx = loaded.content as? DocumentContent.Pptx ?: return
         val slide = pptx.slides.getOrNull(slideIndex) ?: return
@@ -630,6 +685,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addPptxSlide(): Int {
+        if (!requireProOrNotice()) return -1
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return -1
         val pptx = loaded.content as? DocumentContent.Pptx ?: return -1
         recordUndoSnapshot(pptx, bucketKey = null)
@@ -719,7 +775,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    ctx.contentResolver.openOutputStream(outputUri)?.use { out ->
+                    openOutputStreamTruncated(ctx, outputUri).use { out ->
                         writeExportToStream(
                             content = loaded.content,
                             action = action,
@@ -730,22 +786,45 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
                             pdfCurrentPage0Based = pdfCurrentPage0Based,
                             signature = signature,
                         )
-                    } ?: throw IllegalStateException("Could not open output file for writing.")
+                    }
                 }
             }
             if (result.isSuccess) {
+                val isNativeSave = action in setOf(
+                    ExportAction.SAVE_DOCX,
+                    ExportAction.SHEET_TO_XLSX,
+                    ExportAction.SHEET_TO_XLS,
+                    ExportAction.SAVE_PPTX,
+                    ExportAction.SAVE_PDF,
+                )
+                val sheetHasUnembeddedScans = loaded.content is DocumentContent.Spreadsheet &&
+                    loaded.content.attachedScans.isNotEmpty() &&
+                    (action == ExportAction.SHEET_TO_XLSX || action == ExportAction.SHEET_TO_XLS)
+
                 val cur = _viewerState.value as? ViewerUiState.Loaded
-                if (cur != null && action in setOf(
-                        ExportAction.SAVE_DOCX,
-                        ExportAction.SHEET_TO_XLSX,
-                        ExportAction.SHEET_TO_XLS,
-                        ExportAction.SAVE_PPTX,
-                        ExportAction.SAVE_PDF,
+                if (cur != null && isNativeSave && cur.item.uriString == loaded.item.uriString) {
+                    val updatedItem = if (cur.item.uriString.startsWith("draft://")) {
+                        val resolved = recentRepo.resolveDocumentItem(outputUri, takePersistablePermission = true)
+                            .copy(type = cur.item.type)
+                        recentRepo.recordOpened(resolved)
+                        resolved
+                    } else {
+                        cur.item
+                    }
+                    val contentStillMatches = cur.content === loaded.content
+                    if (contentStillMatches && !sheetHasUnembeddedScans) {
+                        cleanContentRef = cur.content
+                    }
+                    _viewerState.value = cur.copy(
+                        item = updatedItem,
+                        hasUnsavedEdits = if (contentStillMatches && !sheetHasUnembeddedScans) false else cur.hasUnsavedEdits,
                     )
-                ) {
-                    _viewerState.value = cur.copy(hasUnsavedEdits = false)
                 }
-                _exportStatus.value = "Saved successfully!"
+                _exportStatus.value = if (sheetHasUnembeddedScans) {
+                    "Spreadsheet saved! Note: attached scans are only embedded when you Export to PDF."
+                } else {
+                    "Saved successfully!"
+                }
             } else {
                 _exportStatus.value = "Export failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
             }
@@ -772,7 +851,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
                     val baseName = loaded.item.displayName.substringBeforeLast('.')
                         .replace(Regex("""[^A-Za-z0-9._ -]"""), "_")
                         .ifBlank { "Document" }
-                    val fileName = "${baseName}_shared.${action.extension}"
+                    val fileName = "${baseName}_${System.currentTimeMillis() % 100000}.${action.extension}"
                     val outFile = File(shareDir, fileName)
                     FileOutputStream(outFile).use { out ->
                         writeExportToStream(
@@ -806,9 +885,9 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    ctx.contentResolver.openOutputStream(outputUri)?.use { out ->
+                    openOutputStreamTruncated(ctx, outputUri).use { out ->
                         PdfExportConverter.convertImagesToPdf(ctx, imageUris, out)
-                    } ?: throw IllegalStateException("Could not open output file for writing.")
+                    }
                 }
             }
             _exportStatus.value = if (res.isSuccess) {
@@ -827,7 +906,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val shareDir = prepareShareDir(ctx)
-                    val outFile = File(shareDir, "Images_to_PDF.pdf")
+                    val outFile = File(shareDir, "Images_to_PDF_${System.currentTimeMillis() % 100000}.pdf")
                     FileOutputStream(outFile).use { out ->
                         PdfExportConverter.convertImagesToPdf(ctx, imageUris, out)
                     }
@@ -851,9 +930,9 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    ctx.contentResolver.openOutputStream(outputUri)?.use { out ->
+                    openOutputStreamTruncated(ctx, outputUri).use { out ->
                         PdfExportConverter.mergePdfs(ctx, pdfUris, out)
-                    } ?: throw IllegalStateException("Could not open output file for writing.")
+                    }
                 }
             }
             _exportStatus.value = if (res.isSuccess) {
@@ -872,7 +951,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val shareDir = prepareShareDir(ctx)
-                    val outFile = File(shareDir, "Merged_Document.pdf")
+                    val outFile = File(shareDir, "Merged_Document_${System.currentTimeMillis() % 100000}.pdf")
                     FileOutputStream(outFile).use { out ->
                         PdfExportConverter.mergePdfs(ctx, pdfUris, out)
                     }
@@ -896,9 +975,9 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    ctx.contentResolver.openOutputStream(outputUri)?.use { out ->
+                    openOutputStreamTruncated(ctx, outputUri).use { out ->
                         PdfExportConverter.convertImageBytesToPdf(scan.pageJpegBytes, out)
-                    } ?: throw IllegalStateException("Could not open output file for writing.")
+                    }
                 }
             }
             _exportStatus.value = if (res.isSuccess) {
@@ -916,10 +995,10 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    ctx.contentResolver.openOutputStream(outputUri)?.use { out ->
+                    openOutputStreamTruncated(ctx, outputUri).use { out ->
                         out.write(scan.primaryPngBytes)
                         out.flush()
-                    } ?: throw IllegalStateException("Could not open output file for writing.")
+                    }
                 }
             }
             _exportStatus.value = if (res.isSuccess) {
@@ -938,7 +1017,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val shareDir = prepareShareDir(ctx)
-                    val outFile = File(shareDir, "${scan.title}.pdf")
+                    val outFile = File(shareDir, "${scan.title}_${System.currentTimeMillis() % 100000}.pdf")
                     FileOutputStream(outFile).use { out ->
                         PdfExportConverter.convertImageBytesToPdf(scan.pageJpegBytes, out)
                     }
@@ -963,7 +1042,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val shareDir = prepareShareDir(ctx)
-                    val outFile = File(shareDir, "${scan.title}.png")
+                    val outFile = File(shareDir, "${scan.title}_${System.currentTimeMillis() % 100000}.png")
                     FileOutputStream(outFile).use { out ->
                         out.write(scan.primaryPngBytes)
                     }
@@ -1042,36 +1121,53 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
 
             is DocumentContent.Pdf -> {
                 val ctx = getApplication<Application>().applicationContext
+                val expectedUri = loaded.item.uriString
+                val expectedCachePath = content.cacheFilePath
                 _exportStatus.value = "Attaching scan to PDF..."
                 viewModelScope.launch {
                     val res = withContext(Dispatchers.IO) {
+                        var updatedFile: File? = null
                         runCatching {
                             val pdfCacheDir = File(ctx.cacheDir, "pdf_preview").apply { mkdirs() }
-                            val updatedFile = File.createTempFile("doc_attached_", ".pdf", pdfCacheDir)
-                            val newPageCount = FileOutputStream(updatedFile).use { out ->
+                            val created = File.createTempFile("doc_attached_", ".pdf", pdfCacheDir)
+                            updatedFile = created
+                            val newPageCount = FileOutputStream(created).use { out ->
                                 PdfExportConverter.appendImageBytesToPdf(
-                                    existingPdfPath = content.cacheFilePath,
+                                    existingPdfPath = expectedCachePath,
                                     extraImageBytes = scan.pageJpegBytes,
                                     outputStream = out,
                                 )
                             }
-                            updatedFile.absolutePath to newPageCount
+                            created.absolutePath to newPageCount
+                        }.onFailure {
+                            updatedFile?.let { f -> runCatching { f.delete() } }
                         }
                     }
                     res.onSuccess { (newPath, newPageCount) ->
-                        val oldPath = activePdfCachePath
-                        activePdfCachePath = newPath
-                        if (oldPath != null && oldPath != newPath) {
-                            runCatching { File(oldPath).delete() }
-                        }
                         val cur = _viewerState.value as? ViewerUiState.Loaded
-                        if (cur != null && cur.content is DocumentContent.Pdf) {
+                        val curPdf = cur?.content as? DocumentContent.Pdf
+                        if (cur != null && curPdf != null &&
+                            cur.item.uriString == expectedUri &&
+                            curPdf.cacheFilePath == expectedCachePath
+                        ) {
+                            val oldPath = activePdfCachePath
+                            activePdfCachePath = newPath
                             _viewerState.value = cur.copy(
                                 content = DocumentContent.Pdf(cacheFilePath = newPath, pageCount = newPageCount),
                                 hasUnsavedEdits = true,
                             )
+                            if (oldPath != null && oldPath != newPath) {
+                                // Delete old cache file asynchronously after Compose switches to the new PdfRenderer
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    kotlinx.coroutines.delay(800L)
+                                    runCatching { File(oldPath).delete() }
+                                }
+                            }
+                            _exportStatus.value = "Attached! PDF now has $newPageCount pages. Use Save PDF in Pro Tools."
+                        } else {
+                            // User switched or closed document while attaching; discard orphaned temp file
+                            runCatching { File(newPath).delete() }
                         }
-                        _exportStatus.value = "Attached! PDF now has $newPageCount pages. Use Save PDF in Pro Tools."
                     }.onFailure { err ->
                         _exportStatus.value = "Could not attach scan to PDF: ${err.message ?: "unknown error"}"
                     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -84,6 +85,7 @@ private data class SelectedCellInfo(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun XlsxViewer(
+    documentKey: String,
     content: DocumentContent.Spreadsheet,
     searchQuery: String,
     fontScale: Float,
@@ -97,6 +99,7 @@ fun XlsxViewer(
     onAddRow: (sheetIndex: Int) -> Int,
     onSaveEdits: () -> Unit,
     onDoneEditing: () -> Unit,
+    onEnterEditMode: () -> Unit = {},
     onRequestPro: () -> Unit,
     onPositionChanged: (primaryIndex: Int, secondaryIndex: Int, label: String) -> Unit,
     modifier: Modifier = Modifier,
@@ -121,7 +124,7 @@ fun XlsxViewer(
     val openUrl: (String) -> Unit = remember(context) { { url -> openUrlSafely(context, url) } }
     val darkSurface = readingTheme == ReadingTheme.DARK || readingTheme == ReadingTheme.HIGH_CONTRAST
     val highContrast = readingTheme == ReadingTheme.HIGH_CONTRAST
-    var selectedSheetIndex by rememberSaveable(content) { mutableIntStateOf(0) }
+    var selectedSheetIndex by rememberSaveable(documentKey) { mutableIntStateOf(0) }
     val safeIndex = selectedSheetIndex.coerceIn(0, content.sheets.lastIndex)
     val activeSheet = content.sheets[safeIndex]
     val horizontalScrollState = rememberScrollState()
@@ -129,9 +132,20 @@ fun XlsxViewer(
     val scope = rememberCoroutineScope()
     val borderColor = readingTheme.border
 
-    var selectedCell by remember(safeIndex) { mutableStateOf<SelectedCellInfo?>(null) }
+    var selectedCell by remember(documentKey, safeIndex) { mutableStateOf<SelectedCellInfo?>(null) }
     var inlineFormulaDraft by remember(selectedCell?.ref) { mutableStateOf(selectedCell?.value.orEmpty()) }
-    var inlineEditActive by remember(safeIndex, isEditing) { mutableStateOf(isEditing) }
+    var inlineEditActive by remember(documentKey, safeIndex, isEditing) { mutableStateOf(isEditing) }
+
+    // Keep formula bar synced if Undo/Redo modifies the selected cell externally
+    LaunchedEffect(activeSheet) {
+        val sel = selectedCell ?: return@LaunchedEffect
+        val latestVal = activeSheet.rows.firstOrNull { it.rowNumber == sel.rowNumber }
+            ?.cells?.getOrElse(sel.colIndex) { "" } ?: ""
+        if (latestVal != sel.value) {
+            selectedCell = sel.copy(value = latestVal)
+            inlineFormulaDraft = latestVal
+        }
+    }
 
     fun selectCellAndCommitPrevious(next: SelectedCellInfo) {
         val prev = selectedCell
@@ -142,9 +156,9 @@ fun XlsxViewer(
         inlineFormulaDraft = next.value
     }
 
-    // Freeze / Lock Row & Column state per active sheet (null = unlocked)
-    var frozenRowNumber by rememberSaveable(content, safeIndex) { mutableStateOf<Int?>(null) }
-    var frozenColIndex by rememberSaveable(content, safeIndex) { mutableStateOf<Int?>(null) }
+    // Freeze / Lock Row & Column state per active sheet (keyed on stable documentKey so edits never reset panes)
+    var frozenRowNumber by rememberSaveable(documentKey, safeIndex) { mutableStateOf<Int?>(null) }
+    var frozenColIndex by rememberSaveable(documentKey, safeIndex) { mutableStateOf<Int?>(null) }
 
     val filteredRows = remember(activeSheet, searchQuery) {
         val q = searchQuery.trim()
@@ -206,8 +220,8 @@ fun XlsxViewer(
             .background(readingTheme.surface)
             .pinchToZoom(
                 scale = fontScale,
-                minScale = 0.65f,
-                maxScale = 2.6f,
+                minScale = 0.7f,
+                maxScale = 2.5f,
                 onZoomEvent = { ev ->
                     onScaleChange(ev.newScale)
                     val deltaX = (horizontalScrollState.value + ev.prevCentroid.x) * (ev.zoomRatio - 1f) +
@@ -233,7 +247,15 @@ fun XlsxViewer(
                     content.sheets.forEachIndexed { index, sheet ->
                         Tab(
                             selected = index == safeIndex,
-                            onClick = { selectedSheetIndex = index },
+                            onClick = {
+                                if (index != safeIndex) {
+                                    selectedSheetIndex = index
+                                    scope.launch {
+                                        lazyListState.scrollToItem(0)
+                                        horizontalScrollState.scrollTo(0)
+                                    }
+                                }
+                            },
                             text = {
                                 Text(
                                     text = sheet.name,
@@ -284,7 +306,15 @@ fun XlsxViewer(
                         )
                     }
 
-                    // Freeze / Lock Row & Column quick chips
+                    // Freeze / Lock Row & Column quick chips (explicit readingTheme colors prevent Dark/Light clashes)
+                    val readingChipColors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                        containerColor = readingTheme.surface,
+                        labelColor = readingTheme.text,
+                        iconColor = readingTheme.accent,
+                        selectedContainerColor = readingTheme.accent,
+                        selectedLabelColor = readingTheme.onAccent,
+                        selectedLeadingIconColor = readingTheme.onAccent,
+                    )
                     if (activeSheet.columnCount > 0 && activeSheet.rows.isNotEmpty()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -299,6 +329,7 @@ fun XlsxViewer(
                                 onClick = {
                                     frozenRowNumber = if (frozenRow != null) null else firstRowNumber
                                 },
+                                colors = readingChipColors,
                                 leadingIcon = {
                                     Icon(
                                         imageVector = AppIcons.Lock,
@@ -323,6 +354,7 @@ fun XlsxViewer(
                                 onClick = {
                                     frozenColIndex = if (effectiveFrozenCol != null) null else 0
                                 },
+                                colors = readingChipColors,
                                 leadingIcon = {
                                     Icon(
                                         imageVector = AppIcons.Lock,
@@ -588,18 +620,22 @@ fun XlsxViewer(
                             val colLetter = XlsxParser.columnNameFromIndex(cellInfo.colIndex)
                             val isColLocked = effectiveFrozenCol == cellInfo.colIndex
                             val detectedUrl = remember(cellInfo.value) { extractFirstUrl(cellInfo.value) }
+                            val readingTextBtnColors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                contentColor = readingTheme.accent,
+                            )
                             if (!inlineEditActive) {
                                 TextButton(
                                     onClick = {
                                         if (isPro) {
+                                            onEnterEditMode()
                                             inlineEditActive = true
                                             inlineFormulaDraft = cellInfo.value
                                         } else {
                                             onRequestPro()
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(30.dp),
+                                    colors = readingTextBtnColors,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 ) {
                                     Text(
                                         text = "Edit Cell",
@@ -611,8 +647,8 @@ fun XlsxViewer(
                             if (detectedUrl != null) {
                                 TextButton(
                                     onClick = { openUrl(detectedUrl) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(30.dp),
+                                    colors = readingTextBtnColors,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 ) {
                                     Text(
                                         text = "Open Link",
@@ -625,8 +661,8 @@ fun XlsxViewer(
                                 onClick = {
                                     frozenRowNumber = if (isRowLocked) null else cellInfo.rowNumber
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.height(30.dp),
+                                colors = readingTextBtnColors,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
                                 Text(
                                     text = if (isRowLocked) "Unlock Row ${cellInfo.rowNumber}" else "Lock Row ${cellInfo.rowNumber}",
@@ -637,8 +673,8 @@ fun XlsxViewer(
                                 onClick = {
                                     frozenColIndex = if (isColLocked) null else cellInfo.colIndex
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.height(30.dp),
+                                colors = readingTextBtnColors,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
                                 Text(
                                     text = if (isColLocked) "Unlock Col $colLetter" else "Lock Col $colLetter",
@@ -671,18 +707,20 @@ fun XlsxViewer(
                 val cellPadH = (8f * fontScale).coerceIn(5f, 18f).dp
                 val headerFontSp = (12.5f * fontScale).coerceIn(9f, 28f).sp
                 val cellFontSp = (14f * fontScale).coerceIn(9.5f, 34f).sp
-                val freezeDividerColor = MaterialTheme.colorScheme.primary
+                val freezeDividerColor = readingTheme.accent
 
                 // 1) Sticky Column Letter Header Row (left "#" + frozen col stay fixed!)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
                         .background(readingTheme.headerBg),
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .width(rowNumWidth)
+                            .fillMaxHeight()
                             .border(0.5.dp, borderColor)
                             .padding(vertical = cellPadV * 0.8f),
                     ) {
@@ -698,7 +736,8 @@ fun XlsxViewer(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .width(columnWidths[effectiveFrozenCol])
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                .fillMaxHeight()
+                                .background(readingTheme.accent.copy(alpha = 0.14f))
                                 .border(0.5.dp, borderColor)
                                 .padding(vertical = cellPadV * 0.8f, horizontal = cellPadH),
                         ) {
@@ -706,7 +745,7 @@ fun XlsxViewer(
                                 text = XlsxParser.columnNameFromIndex(effectiveFrozenCol),
                                 fontSize = headerFontSp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = readingTheme.accent,
                             )
                         }
                         Spacer(
@@ -820,7 +859,7 @@ fun XlsxViewer(
                 onGoBottom = { scope.launch { lazyListState.animateScrollToItem(bodyRows.lastIndex) } },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 18.dp),
+                    .padding(end = 14.dp, bottom = if (abs(fontScale - 1f) > 0.03f) 64.dp else 18.dp),
             )
         }
 
@@ -871,6 +910,7 @@ private fun SpreadsheetRowItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
             .background(rowBg),
     ) {
         // Pinned Row Number
@@ -878,6 +918,7 @@ private fun SpreadsheetRowItem(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .width(rowNumWidth)
+                .fillMaxHeight()
                 .border(0.5.dp, borderColor)
                 .background(readingTheme.altRowBg)
                 .padding(vertical = cellPadV, horizontal = 4.dp),
@@ -899,16 +940,17 @@ private fun SpreadsheetRowItem(
             Box(
                 modifier = Modifier
                     .width(columnWidths[frozenColIndex])
+                    .fillMaxHeight()
                     .background(
                         if (isSelected) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                            readingTheme.accent.copy(alpha = 0.24f)
                         } else {
                             readingTheme.headerBg.copy(alpha = 0.65f)
                         }
                     )
                     .border(
                         width = if (isSelected) 1.5.dp else 0.5.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else borderColor,
+                        color = if (isSelected) readingTheme.accent else borderColor,
                     )
                     .clickable {
                         onSelectCell(SelectedCellInfo(cellRef, row.rowNumber, frozenColIndex, value))
@@ -928,6 +970,7 @@ private fun SpreadsheetRowItem(
             Box(
                 modifier = Modifier
                     .width(2.dp)
+                    .fillMaxHeight()
                     .background(freezeDividerColor),
             )
         }

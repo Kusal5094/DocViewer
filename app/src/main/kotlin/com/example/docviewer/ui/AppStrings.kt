@@ -30,6 +30,8 @@ data class LocalizedStrings(
     val saveToFiles: String,
     val shareNow: String,
     val pdfReadyTitle: String,
+    val imagesSelectedBody: String,
+    val pdfsSelectedBody: String,
 )
 
 object AppStrings {
@@ -48,7 +50,11 @@ object AppStrings {
             premium = "Premium",
             proBadge = "PRO",
             upgradeTitle = "Upgrade to DocViewer Premium",
-            upgradeSubtitle = "Scan, edit, sign & convert all docs offline • $amountText permanent",
+            upgradeSubtitle = if (amountText.isNotBlank()) {
+                "Scan, edit, sign & convert all docs offline • $amountText permanent"
+            } else {
+                "Scan, edit, sign & convert all docs offline • One-time permanent unlock"
+            },
             buyPro = "Buy Pro",
             scanDocId = "Scan Doc / ID",
             imagesToPdf = "Images → PDF",
@@ -62,6 +68,8 @@ object AppStrings {
             saveToFiles = "Save to Files",
             shareNow = "Share Now",
             pdfReadyTitle = "Choose Action",
+            imagesSelectedBody = "Save the new PDF to your device or share it directly (WhatsApp / Email)?",
+            pdfsSelectedBody = "Save the merged PDF to your device or share it directly?",
         )
         AppLanguage.SINHALA -> LocalizedStrings(
             openFile = "ගොනුව විවෘත කරන්න",
@@ -77,7 +85,11 @@ object AppStrings {
             premium = "Pro",
             proBadge = "PRO",
             upgradeTitle = "DocViewer Premium වෙත යන්න",
-            upgradeSubtitle = "ස්කෑන්, සංස්කරණය, අත්සන් හා PDF පරිවර්තනය • $amountText ස්ථිරවම",
+            upgradeSubtitle = if (amountText.isNotBlank()) {
+                "ස්කෑන්, සංස්කරණය, අත්සන් හා PDF පරිවර්තනය • $amountText ස්ථිරවම"
+            } else {
+                "ස්කෑන්, සංස්කරණය, අත්සන් හා PDF පරිවර්තනය • එක් වරක් ගෙවා ස්ථිරවම"
+            },
             buyPro = "ගන්න",
             scanDocId = "ස්කෑන් / ID",
             imagesToPdf = "පින්තූර → PDF",
@@ -91,6 +103,8 @@ object AppStrings {
             saveToFiles = "සුරකින්න",
             shareNow = "බෙදාගන්න",
             pdfReadyTitle = "ක්‍රියාව තෝරන්න",
+            imagesSelectedBody = "නව PDF ගොනුව දුරකථනයේ සුරකින්නද නැතහොත් කෙලින්ම බෙදාගන්නද?",
+            pdfsSelectedBody = "එක්කළ PDF ගොනුව දුරකථනයේ සුරකින්නද නැතහොත් කෙලින්ම බෙදාගන්නද?",
         )
         AppLanguage.TAMIL -> LocalizedStrings(
             openFile = "கோப்பைத் திற",
@@ -106,7 +120,11 @@ object AppStrings {
             premium = "Pro",
             proBadge = "PRO",
             upgradeTitle = "DocViewer Premium பெறவும்",
-            upgradeSubtitle = "ஸ்கேன், திருத்தம், கையொப்பம் & PDF மாற்றம் • $amountText நிரந்தரம்",
+            upgradeSubtitle = if (amountText.isNotBlank()) {
+                "ஸ்கேன், திருத்தம், கையொப்பம் & PDF மாற்றம் • $amountText நிரந்தரம்"
+            } else {
+                "ஸ்கேன், திருத்தம், கையொப்பம் & PDF மாற்றம் • ஒருமுறை நிரந்தர அணுகல்"
+            },
             buyPro = "வாங்கு",
             scanDocId = "ஸ்கேன் / ID",
             imagesToPdf = "படம் → PDF",
@@ -120,6 +138,8 @@ object AppStrings {
             saveToFiles = "சேமி",
             shareNow = "பகிர்",
             pdfReadyTitle = "செயலைத் தேர்ந்தெடு",
+            imagesSelectedBody = "புதிய PDF கோப்பைச் சேமிக்கவா அல்லது நேரடியாகப் பகிரவா?",
+            pdfsSelectedBody = "இணைத்த PDF கோப்பைச் சேமிக்கவா அல்லது நேரடியாகப் பகிரவா?",
         )
     }
 }

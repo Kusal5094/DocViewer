@@ -121,7 +121,7 @@ fun DocxViewer(
     }
 
     LaunchedEffect(jumpTarget) {
-        if (jumpTarget != null) {
+        if (jumpTarget != null && content.blocks.isNotEmpty()) {
             val targetIdx = jumpTarget.primaryIndex.coerceIn(0, content.blocks.lastIndex)
             listState.scrollToItem(targetIdx)
         }
@@ -144,8 +144,8 @@ fun DocxViewer(
 
     var activeMatchPos by remember(trimmedQuery) { mutableIntStateOf(0) }
 
-    LaunchedEffect(trimmedQuery, matchingBlockIndices) {
-        if (matchingBlockIndices.isNotEmpty()) {
+    LaunchedEffect(trimmedQuery) {
+        if (trimmedQuery.isNotEmpty() && matchingBlockIndices.isNotEmpty()) {
             activeMatchPos = 0
             listState.animateScrollToItem(matchingBlockIndices[0])
         }
@@ -278,7 +278,7 @@ fun DocxViewer(
 
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 val contentWidthDp = (maxWidth - 40.dp).coerceAtLeast(220.dp)
-                SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                val listContent: @Composable () -> Unit = {
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(
@@ -375,6 +375,13 @@ fun DocxViewer(
                         }
                     }
                 }
+                if (isEditing) {
+                    listContent()
+                } else {
+                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                        listContent()
+                    }
+                }
             }
         }
 
@@ -384,7 +391,7 @@ fun DocxViewer(
                 onGoBottom = { scope.launch { listState.animateScrollToItem(content.blocks.lastIndex) } },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 18.dp),
+                    .padding(end = 14.dp, bottom = if (abs(fontScale - 1f) > 0.03f) 64.dp else 18.dp),
             )
         }
 
@@ -456,7 +463,7 @@ private fun DocxParagraphItem(
 
     val textColor = when {
         block.headingLevel == 1 && highContrast -> readingTheme.secondaryText
-        block.headingLevel == 1 && !darkSurface -> MaterialTheme.colorScheme.primary
+        block.headingLevel == 1 -> readingTheme.accent
         else -> readingTheme.text
     }
 
@@ -471,7 +478,7 @@ private fun DocxParagraphItem(
                 fontSize = styledResult.maxFontSizeSp.sp,
                 lineHeight = dynamicLineHeight,
                 fontWeight = FontWeight.Bold,
-                color = if (highContrast) readingTheme.secondaryText else MaterialTheme.colorScheme.primary,
+                color = if (highContrast) readingTheme.secondaryText else readingTheme.accent,
             )
             Text(
                 text = styledResult.annotated,

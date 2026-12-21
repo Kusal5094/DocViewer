@@ -21,6 +21,8 @@ enum class ReadingTheme(
     val border: Color,
     val headerBg: Color,
     val altRowBg: Color,
+    val accent: Color,
+    val onAccent: Color,
     val invertPdf: Boolean,
 ) {
     LIGHT(
@@ -32,6 +34,8 @@ enum class ReadingTheme(
         border = Color(0xFFDADCE0),
         headerBg = Color(0xFFE8F0FE),
         altRowBg = Color(0xFFF8F9FA),
+        accent = Color(0xFF005B7F),
+        onAccent = Color(0xFFFFFFFF),
         invertPdf = false,
     ),
     SEPIA(
@@ -43,6 +47,8 @@ enum class ReadingTheme(
         border = Color(0xFFD5C4A1),
         headerBg = Color(0xFFE7D8B9),
         altRowBg = Color(0xFFF3E9D2),
+        accent = Color(0xFF005B7F),
+        onAccent = Color(0xFFFFFFFF),
         invertPdf = false,
     ),
     DARK(
@@ -54,6 +60,8 @@ enum class ReadingTheme(
         border = Color(0xFF3C4043),
         headerBg = Color(0xFF283548),
         altRowBg = Color(0xFF252628),
+        accent = Color(0xFF87CFF9),
+        onAccent = Color(0xFF00344B),
         invertPdf = true,
     ),
     HIGH_CONTRAST(
@@ -65,6 +73,8 @@ enum class ReadingTheme(
         border = Color(0xFFFFFFFF),
         headerBg = Color(0xFF1A1A1A),
         altRowBg = Color(0xFF0F0F0F),
+        accent = Color(0xFF00E5FF),
+        onAccent = Color(0xFF000000),
         invertPdf = true,
     ),
 }

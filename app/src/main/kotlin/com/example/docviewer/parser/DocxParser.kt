@@ -20,8 +20,8 @@ object DocxParser {
             ?: throw IllegalArgumentException("Not a valid DOCX file (missing word/document.xml).")
 
         val relsBytes = OoxmlUtils.getEntry(entries, "word/_rels/document.xml.rels")
-        val rels = OoxmlUtils.parseRelationships(relsBytes, "word")
-        val externalRels = OoxmlUtils.parseExternalRelationships(relsBytes)
+        val rels = runCatching { OoxmlUtils.parseRelationships(relsBytes, "word") }.getOrDefault(emptyMap())
+        val externalRels = runCatching { OoxmlUtils.parseExternalRelationships(relsBytes) }.getOrDefault(emptyMap())
         val doc = OoxmlUtils.parseXml(documentXml)
         val body = doc.documentElement.firstChildElement("body")
             ?: throw IllegalArgumentException("DOCX document has no body element.")
@@ -136,6 +136,14 @@ object DocxParser {
                 "tab" -> sb.append("    ")
                 "br", "cr" -> sb.append("\n")
                 "drawing", "pict" -> extractImagesFromDrawing(child, entries, rels, images)
+                "AlternateContent" -> {
+                    val chosen = child.firstChildElement("Choice") ?: child.firstChildElement("Fallback")
+                    chosen?.childElements()?.forEach { sub ->
+                        if (sub.localTag() == "drawing" || sub.localTag() == "pict") {
+                            extractImagesFromDrawing(sub, entries, rels, images)
+                        }
+                    }
+                }
             }
         }
 
@@ -185,7 +193,19 @@ object DocxParser {
             val cells = ArrayList<String>()
             for (tc in tr.childElements("tc")) {
                 val cellText = tc.childElements("p")
-                    .map { p -> p.descendantElements("t").joinToString("") { it.textContent ?: "" } }
+                    .map { p ->
+                        buildString {
+                            for (r in p.descendantElements("r")) {
+                                for (child in r.childElements()) {
+                                    when (child.localTag()) {
+                                        "t" -> append(child.textContent ?: "")
+                                        "tab" -> append("    ")
+                                        "br", "cr" -> append("\n")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     .filter { it.isNotEmpty() }
                     .joinToString("\n")
                 cells.add(cellText)

@@ -39,8 +39,8 @@ android {
     applicationId = "com.kusal.docviewer"
     minSdk = 24
     targetSdk = 35
-    versionCode = 8
-    versionName = "1.4.2"
+    versionCode = 9
+    versionName = "1.4.3"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     val directEnabled = !isPlayStoreBuild
@@ -53,7 +53,9 @@ android {
     buildConfigField(
       "String",
       "PAYMENT_AMOUNT",
-      buildConfigString(proProps.getProperty("paymentAmount", "LKR 500").trim().ifEmpty { "LKR 500" }),
+      buildConfigString(
+        if (directEnabled) proProps.getProperty("paymentAmount", "LKR 500").trim().ifEmpty { "LKR 500" } else "",
+      ),
     )
     buildConfigField(
       "String",
@@ -109,10 +111,8 @@ android {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
-      signingConfig = if (!keystoreProps.getProperty("storeFile").isNullOrBlank()) {
-        signingConfigs.getByName("release")
-      } else {
-        signingConfigs.getByName("debug")
+      if (!keystoreProps.getProperty("storeFile").isNullOrBlank()) {
+        signingConfig = signingConfigs.getByName("release")
       }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
@@ -140,6 +140,18 @@ android {
 
 kotlin {
   jvmToolchain(17)
+}
+
+gradle.taskGraph.whenReady {
+  val buildingSignedRelease = allTasks.any {
+    it.name.equals("assembleRelease", ignoreCase = true) ||
+      it.name.equals("bundleRelease", ignoreCase = true)
+  }
+  if (buildingSignedRelease && keystoreProps.getProperty("storeFile").isNullOrBlank()) {
+    throw GradleException(
+      "Missing keystore.properties for release build! Refusing to sign a release build with the debug keystore."
+    )
+  }
 }
 
 dependencies {

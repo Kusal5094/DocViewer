@@ -25,7 +25,7 @@
   <p>When you use DocViewer's Smart Scanner to photograph or select paper documents, National Identity Cards (NIC), or Driving Licenses, DocViewer invokes Android's built-in camera or gallery picker only when you tap capture/select. All edge detection, perspective cropping, enhancement filters, and two-side card composition run <strong>100% offline on your phone</strong>. Scanned images are never uploaded or shared unless you explicitly tap Save or Share, and temporary camera captures in private cache are automatically cleaned up.</p>
 
   <h2>3. In-App Purchases (DocViewer Pro)</h2>
-  <p>Optional Pro upgrades (one-time permanent lifetime access) are processed securely through <strong>Google Play Billing</strong> on Google Play Store builds (or via offline device-locked activation codes on direct APK installs). DocViewer does not collect or store credit card or payment details.</p>
+  <p>Optional Pro upgrades (one-time permanent lifetime access) are processed securely through <strong>Google Play Billing</strong> on Google Play Store builds (which do not read hardware device IDs), or via offline device-locked activation codes on direct APK installs. On direct APK installs only, DocViewer derives a one-way SHA-256 hash of Android's app-scoped <code>ANDROID_ID</code> strictly on-device to display your short Device ID (<code>DV-XXXX-XXXX</code>) and verify offline activation codes; it is never transmitted by the app. DocViewer does not collect or store credit card or payment details.</p>
 
   <h2>4. Analytics, Ads &amp; Tracking</h2>
   <p>DocViewer does not include third-party advertising SDKs, behavioral tracking, or analytics trackers, and does not sell or share personal data with third parties.</p>

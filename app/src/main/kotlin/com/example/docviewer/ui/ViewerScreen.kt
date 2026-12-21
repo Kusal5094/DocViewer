@@ -21,10 +21,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -64,11 +65,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.docviewer.billing.ProPlanUi
 import com.example.docviewer.converter.SignaturePayload
@@ -90,7 +91,6 @@ import com.example.docviewer.ui.viewers.PdfViewer
 import com.example.docviewer.ui.viewers.PptxViewer
 import com.example.docviewer.ui.viewers.XlsxViewer
 import kotlinx.coroutines.delay
-import java.io.File
 import java.util.Locale
 
 private val StarGoldColor = Color(0xFFF59E0B)
@@ -179,8 +179,22 @@ fun ViewerScreen(
     var activeSlideIndex by rememberSaveable(item?.uriString) { mutableIntStateOf(0) }
 
     LaunchedEffect(loadedState?.startInEditMode, item?.uriString) {
-        if (loadedState?.startInEditMode == true) {
+        if (loadedState?.startInEditMode == true && isPro) {
             isEditing = true
+        }
+    }
+
+    LaunchedEffect(isPro) {
+        if (!isPro) {
+            isEditing = false
+            showScannerDialog = false
+        }
+    }
+
+    LaunchedEffect(isEditing) {
+        if (isEditing) {
+            searchExpanded = false
+            searchQuery = ""
         }
     }
 
@@ -324,6 +338,10 @@ fun ViewerScreen(
 
     fun startSaveCurrentFormat() {
         val loaded = loadedState ?: return
+        if (!isPro) {
+            showPaywallSheet = true
+            return
+        }
         val action = when (loaded.content) {
             is DocumentContent.Docx -> ExportAction.SAVE_DOCX
             is DocumentContent.Pptx -> ExportAction.SAVE_PPTX
@@ -384,7 +402,7 @@ fun ViewerScreen(
             return
         }
         val loaded = loadedState ?: return
-        val spokenText = extractSpeakableText(loaded.content, activeSlideIndex)
+        val spokenText = extractSpeakableText(loaded.content, activeSlideIndex, currentSecondary)
         if (spokenText.isBlank()) {
             Toast.makeText(context, "No readable text found on this page.", Toast.LENGTH_SHORT).show()
         } else {
@@ -398,6 +416,7 @@ fun ViewerScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = if (fullscreen) readingSettings.theme.background else MaterialTheme.colorScheme.background,
         topBar = {
             if (!fullscreen) {
                 Column {
@@ -420,7 +439,13 @@ fun ViewerScreen(
                                     Text(
                                         text = item.type.label,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = item.type.accentColor,
+                                        color = if (androidx.compose.foundation.isSystemInDarkTheme()) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            item.type.accentColor
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -462,8 +487,8 @@ fun ViewerScreen(
                                 }
                                 IconButton(onClick = { showProToolsSheet = true }) {
                                     Icon(
-                                        imageVector = AppIcons.Edit,
-                                        contentDescription = "Edit and Convert (Pro)",
+                                        imageVector = if (isPdf) AppIcons.SwapHoriz else AppIcons.Edit,
+                                        contentDescription = if (isPdf) "PDF Tools and Convert (Pro)" else "Edit and Convert (Pro)",
                                         tint = if (loadedState.hasUnsavedEdits) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
@@ -528,7 +553,8 @@ fun ViewerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .imePadding(),
         ) {
             when (state) {
                 ViewerUiState.Idle -> Unit
@@ -592,6 +618,7 @@ fun ViewerScreen(
                             },
                         )
                         is DocumentContent.Spreadsheet -> XlsxViewer(
+                            documentKey = state.item.uriString,
                             content = content,
                             searchQuery = searchQuery,
                             fontScale = textScale,
@@ -605,6 +632,9 @@ fun ViewerScreen(
                             onAddRow = onAddSpreadsheetRow,
                             onSaveEdits = { startSaveCurrentFormat() },
                             onDoneEditing = { isEditing = false },
+                            onEnterEditMode = {
+                                if (isPro) isEditing = true else showPaywallSheet = true
+                            },
                             onRequestPro = { showPaywallSheet = true },
                             onPositionChanged = { p, s, lbl ->
                                 currentPrimary = p
@@ -670,13 +700,12 @@ fun ViewerScreen(
                 }
             }
 
-            // Floating exit-fullscreen controls
+            // Floating exit-fullscreen controls (Scaffold innerPadding already applies status bar inset)
             if (fullscreen) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .statusBarsPadding()
                         .padding(12.dp),
                 ) {
                     if (isSpeaking) {
@@ -908,6 +937,7 @@ fun ViewerScreen(
         PdfSplitRangeDialog(
             pageCount = loadedState.content.pageCount,
             currentPage = currentPrimary + 1,
+            isShareFlow = pendingShareAfterSplit,
             onConfirmRange = { startPage, endPage ->
                 pendingPdfRange = startPage to endPage
                 if (pendingShareAfterSplit) {
@@ -1200,6 +1230,9 @@ private fun DisplayAccessibilitySheet(
                         text = if (isPdf) "Page Zoom (also pinch with 2 fingers)" else "Document Zoom (also pinch with 2 fingers)",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
                     )
                     Text(
                         text = "${(currentScale * 100).toInt()}%",
@@ -1225,7 +1258,13 @@ private fun DisplayAccessibilitySheet(
                         FilterChip(
                             selected = selected,
                             onClick = { onScaleChange(scaleVal) },
-                            label = { Text(label) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1259,7 +1298,11 @@ private fun DisplayAccessibilitySheet(
                                     color = if (selected) MaterialTheme.colorScheme.primary else theme.border,
                                     shape = RoundedCornerShape(10.dp),
                                 )
-                                .clickable { onSelectTheme(theme) }
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelectTheme(theme) },
+                                )
                                 .padding(vertical = 10.dp, horizontal = 4.dp),
                         ) {
                             Text(
@@ -1363,7 +1406,11 @@ private fun DisplayAccessibilitySheet(
     }
 }
 
-private fun extractSpeakableText(content: DocumentContent, activeSlideIndex: Int): String {
+private fun extractSpeakableText(
+    content: DocumentContent,
+    activeSlideIndex: Int,
+    activeSheetIndex: Int = 0,
+): String {
     return when (content) {
         is DocumentContent.Pdf -> ""
         is DocumentContent.Docx -> {
@@ -1397,7 +1444,7 @@ private fun extractSpeakableText(content: DocumentContent, activeSlideIndex: Int
             }.joinToString(". ")
         }
         is DocumentContent.Spreadsheet -> {
-            val sheet = content.sheets.firstOrNull() ?: return ""
+            val sheet = content.sheets.getOrNull(activeSheetIndex) ?: content.sheets.firstOrNull() ?: return ""
             val previewRows = sheet.rows.take(30).mapNotNull { row ->
                 val line = row.cells.filter { it.isNotBlank() }.joinToString(", ")
                 if (line.isNotBlank()) "Row ${row.rowNumber}: $line" else null
@@ -1434,7 +1481,10 @@ private fun DocumentInfoDialog(
         onDismissRequest = onDismiss,
         title = { Text("Document Details") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 for ((k, v) in details) {
                     Column {
                         Text(
@@ -1531,17 +1581,16 @@ private fun openExternally(context: Context, item: DocumentItem) {
     }
     runCatching {
         val rawUri = Uri.parse(item.uriString)
-        val shareUri = if (rawUri.scheme == "file" && rawUri.path != null) {
-            FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                File(rawUri.path!!),
-            )
-        } else {
-            rawUri
+        if (!com.example.docviewer.parser.DocumentLoader.isSafeExternalUri(context, rawUri)) {
+            Toast.makeText(context, "Cannot share internal application files.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (rawUri.scheme.equals("file", ignoreCase = true)) {
+            Toast.makeText(context, "Open this file from your device's Files app to share externally.", Toast.LENGTH_SHORT).show()
+            return
         }
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(shareUri, item.type.primaryMimeType)
+            setDataAndType(rawUri, item.type.primaryMimeType)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Open with"))

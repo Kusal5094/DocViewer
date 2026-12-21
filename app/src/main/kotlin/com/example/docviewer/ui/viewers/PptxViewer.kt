@@ -254,60 +254,14 @@ fun PptxViewer(
             HorizontalDivider(color = readingTheme.border)
         }
 
-            if (content.slides.size > 2) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    HorizontalPager(
-                        state = pagerState,
-                        userScrollEnabled = !isPinching && !isEditing && fontScale <= 1.03f,
-                        contentPadding = PaddingValues(12.dp),
-                        pageSpacing = 12.dp,
-                        modifier = Modifier.fillMaxSize(),
-                    ) { pageIdx ->
-                        if (isEditing) {
-                            InlineSlideEditorView(
-                                slide = content.slides[pageIdx],
-                                totalSlides = content.slides.size,
-                                readingTheme = readingTheme,
-                                onUpdate = { title, lines, notes ->
-                                    onUpdateSlide(pageIdx, title, lines, notes)
-                                },
-                                onUpdateTableCell = { elIdx, rowIdx, colIdx, text ->
-                                    onUpdateTableCell(pageIdx, elIdx, rowIdx, colIdx, text)
-                                },
-                                onAddTableRow = { elIdx ->
-                                    onAddTableRow(pageIdx, elIdx)
-                                },
-                            )
-                        } else {
-                            SlidePageView(
-                                slide = content.slides[pageIdx],
-                                totalSlides = content.slides.size,
-                                searchQuery = searchQuery,
-                                zoomScale = fontScale,
-                                readingTheme = readingTheme,
-                                relaxedLineSpacing = relaxedLineSpacing,
-                                onPinchingChange = { isPinching = it },
-                                onScaleChange = onScaleChange,
-                            )
-                        }
-                    }
-                    QuickTopBottomButtons(
-                        onGoTop = { scope.launch { pagerState.animateScrollToPage(0) } },
-                        onGoBottom = { scope.launch { pagerState.animateScrollToPage(content.slides.lastIndex) } },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 14.dp, bottom = 14.dp),
-                    )
-                }
-            } else {
+            // Always keep a single HorizontalPager call site so adding the 3rd slide never tears down pager state
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 HorizontalPager(
                     state = pagerState,
                     userScrollEnabled = !isPinching && !isEditing && fontScale <= 1.03f,
                     contentPadding = PaddingValues(12.dp),
                     pageSpacing = 12.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                 ) { pageIdx ->
                     if (isEditing) {
                         InlineSlideEditorView(
@@ -336,6 +290,15 @@ fun PptxViewer(
                             onScaleChange = onScaleChange,
                         )
                     }
+                }
+                if (content.slides.size > 2) {
+                    QuickTopBottomButtons(
+                        onGoTop = { scope.launch { pagerState.animateScrollToPage(0) } },
+                        onGoBottom = { scope.launch { pagerState.animateScrollToPage(content.slides.lastIndex) } },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 14.dp, bottom = 14.dp),
+                    )
                 }
             }
 
@@ -382,6 +345,8 @@ fun PptxViewer(
                                 text = "${(fontScale * 100).toInt()}% • Fit",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             )
                         }
@@ -416,7 +381,7 @@ fun PptxViewer(
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = if (isCurrent) {
-                                DocumentType.PPTX.containerColor
+                                MaterialTheme.colorScheme.primaryContainer
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                             },
@@ -436,11 +401,20 @@ fun PptxViewer(
                                     text = "${slide.index}",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = DocumentType.PPTX.accentColor,
+                                    color = if (isCurrent) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
                                 )
                                 Text(
                                     text = slide.title?.takeIf { it.isNotBlank() } ?: "Slide ${slide.index}",
                                     style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isCurrent) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
@@ -650,6 +624,7 @@ private fun SlidePageView(
     val darkSurface = readingTheme == ReadingTheme.DARK || readingTheme == ReadingTheme.HIGH_CONTRAST
     val highContrast = readingTheme == ReadingTheme.HIGH_CONTRAST
     val openUrl: (String) -> Unit = remember(context) { { url -> openUrlSafely(context, url) } }
+    val latestZoomScale by androidx.compose.runtime.rememberUpdatedState(zoomScale)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -672,11 +647,12 @@ private fun SlidePageView(
                     }
                 },
             )
-            .pointerInput(zoomScale) {
+            .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = { tapOffset ->
-                        val nextZoom = if (zoomScale > 1.15f) 1.0f else 1.85f
-                        val ratio = nextZoom / zoomScale
+                        val currentZoom = latestZoomScale
+                        val nextZoom = if (currentZoom > 1.15f) 1.0f else 1.85f
+                        val ratio = nextZoom / currentZoom
                         onScaleChange(nextZoom)
                         val deltaX = (horizontalScroll.value + tapOffset.x) * (ratio - 1f)
                         val deltaY = (verticalScroll.value + tapOffset.y) * (ratio - 1f)
@@ -704,7 +680,9 @@ private fun SlidePageView(
             SelectionContainer {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.width(cardWidthDp),
+                    modifier = Modifier
+                        .width(cardWidthDp)
+                        .padding(bottom = if (totalSlides > 2) 96.dp else 12.dp),
                 ) {
                     Card(
                         shape = RoundedCornerShape(14.dp),

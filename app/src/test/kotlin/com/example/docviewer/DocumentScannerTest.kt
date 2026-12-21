@@ -36,13 +36,34 @@ class DocumentScannerTest {
             bottomLeft = NormalizedPoint(0.1f, 0.9f),
         )
         assertFalse(DocumentEdgeScanner.isReasonableQuad(inverted))
+
+        // Concave quad (bottomRight pulled inside TL-TR-BL triangle) must fail convexity
+        val concave = DocumentQuad(
+            topLeft = NormalizedPoint(0.1f, 0.1f),
+            topRight = NormalizedPoint(0.9f, 0.1f),
+            bottomRight = NormalizedPoint(0.35f, 0.35f),
+            bottomLeft = NormalizedPoint(0.1f, 0.9f),
+        )
+        assertFalse(concave.isStrictlyConvex())
+        assertFalse(DocumentEdgeScanner.isReasonableQuad(concave))
     }
 
     @Test
-    fun `readJpegExifRotationDegrees returns 0 for non-JPEG or missing EXIF`() {
+    fun `readJpegExifRotationDegrees returns 0 for non-JPEG, missing EXIF, or overflowing ifdOffset`() {
         assertEquals(0, DocumentEdgeScanner.readJpegExifRotationDegrees(byteArrayOf()))
         assertEquals(0, DocumentEdgeScanner.readJpegExifRotationDegrees("PNG".toByteArray()))
         // Minimal valid JPEG SOI + EOI with no EXIF segment
         assertEquals(0, DocumentEdgeScanner.readJpegExifRotationDegrees(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())))
+
+        // Crafted EXIF with ifdOffset = 0xFFFFFFFF (signed -1) must NOT throw ArrayIndexOutOfBoundsException
+        val crafted = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(), // SOI
+            0xFF.toByte(), 0xE1.toByte(), // APP1
+            0x00, 0x12, // segLen = 18
+            'E'.code.toByte(), 'x'.code.toByte(), 'i'.code.toByte(), 'f'.code.toByte(), 0x00, 0x00,
+            'I'.code.toByte(), 'I'.code.toByte(), 0x2A, 0x00, // Little-endian TIFF
+            0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), // Malicious ifdOffset = 0xFFFFFFFF
+        )
+        assertEquals(0, DocumentEdgeScanner.readJpegExifRotationDegrees(crafted))
     }
 }

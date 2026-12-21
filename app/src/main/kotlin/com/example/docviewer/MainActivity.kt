@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.docviewer.model.DocumentType
+import com.example.docviewer.parser.DocumentLoader
 import com.example.docviewer.ui.AppStrings
 import com.example.docviewer.ui.DocViewerViewModel
 import com.example.docviewer.ui.HomeScreen
@@ -83,7 +84,11 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
         if (uri != null) {
-            viewModel.openUri(uri, takePersistablePermission = false)
+            if (DocumentLoader.isSafeExternalUri(this, uri)) {
+                viewModel.openUri(uri, takePersistablePermission = false)
+            } else {
+                Toast.makeText(this, "Blocked access to internal application storage.", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 }
@@ -111,7 +116,12 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
     var pendingHomeTask by remember { mutableStateOf<PendingHomePdfTask?>(null) }
     var showHomeSaveOrShareDialog by remember { mutableStateOf(false) }
 
-    val strings = AppStrings.of(readingSettings.language, BuildConfig.PAYMENT_AMOUNT)
+    val effectivePriceText = if (isStoreReady) {
+        proPlans.firstOrNull()?.priceText.orEmpty().ifBlank { BuildConfig.PAYMENT_AMOUNT }
+    } else {
+        BuildConfig.PAYMENT_AMOUNT
+    }
+    val strings = AppStrings.of(readingSettings.language, effectivePriceText)
 
     // Launch native Android Share sheet whenever a converted/merged/signed export is ready to share
     LaunchedEffect(sharePayload) {
@@ -208,6 +218,7 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
             selectedFilter = selectedFilter,
             isPro = isPro,
             appLanguage = readingSettings.language,
+            proPriceText = effectivePriceText,
             onSelectLanguage = viewModel::setAppLanguage,
             onOpenPremium = { showHomePaywall = true },
             onOpenScanner = { showHomeScanner = true },
@@ -234,9 +245,9 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
                 text = {
                     Text(
                         if (isImages) {
-                            "${pendingHomeUris.size} image(s) selected. Save the new PDF to your device or share it directly (WhatsApp / Email)?"
+                            "(${pendingHomeUris.size}) ${strings.imagesSelectedBody}"
                         } else {
-                            "${pendingHomeUris.size} PDF files selected. Save the merged PDF to your device or share it directly?"
+                            "(${pendingHomeUris.size}) ${strings.pdfsSelectedBody}"
                         }
                     )
                 },

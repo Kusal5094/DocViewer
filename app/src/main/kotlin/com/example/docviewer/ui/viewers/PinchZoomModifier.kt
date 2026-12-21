@@ -42,6 +42,8 @@ fun Modifier.pinchToZoom(
             var current = latestScale
             var prevDistance = 0f
             var prevCentroid = Offset.Zero
+            var trackedId0: androidx.compose.ui.input.pointer.PointerId? = null
+            var trackedId1: androidx.compose.ui.input.pointer.PointerId? = null
             var pinching = false
             try {
                 do {
@@ -52,8 +54,16 @@ fun Modifier.pinchToZoom(
                             pinching = true
                             latestOnPinching(true)
                         }
-                        val p0 = pressed[0].position
-                        val p1 = pressed[1].position
+                        val c0 = pressed.firstOrNull { it.id == trackedId0 } ?: pressed[0]
+                        val c1 = pressed.firstOrNull { it.id == trackedId1 && it.id != c0.id }
+                            ?: pressed.first { it.id != c0.id }
+                        if (c0.id != trackedId0 || c1.id != trackedId1) {
+                            trackedId0 = c0.id
+                            trackedId1 = c1.id
+                            prevDistance = 0f
+                        }
+                        val p0 = c0.position
+                        val p1 = c1.position
                         val dist = hypot(p0.x - p1.x, p0.y - p1.y)
                         val centroid = Offset((p0.x + p1.x) / 2f, (p0.y + p1.y) / 2f)
                         if (prevDistance > 10f && dist > 10f) {
@@ -79,6 +89,8 @@ fun Modifier.pinchToZoom(
                         prevCentroid = centroid
                         event.changes.forEach { it.consume() }
                     } else {
+                        trackedId0 = null
+                        trackedId1 = null
                         prevDistance = 0f
                         prevCentroid = Offset.Zero
                         if (pinching) {

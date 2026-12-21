@@ -26,6 +26,7 @@ object XlsxParser {
         val entries = OoxmlUtils.readZipEntries(inputStream)
         val sharedStrings = parseSharedStrings(OoxmlUtils.getEntry(entries, "xl/sharedStrings.xml"))
         val dateStyleIndices = parseDateStyleIndices(OoxmlUtils.getEntry(entries, "xl/styles.xml"))
+        val isDate1904 = detectDate1904(OoxmlUtils.getEntry(entries, "xl/workbook.xml"))
         val sheetTargets = resolveSheetTargets(entries)
 
         if (sheetTargets.isEmpty()) {
@@ -35,7 +36,7 @@ object XlsxParser {
         val sheets = sheetTargets.map { (name, path) ->
             val xmlBytes = OoxmlUtils.getEntry(entries, path)
             if (xmlBytes != null) {
-                parseWorksheet(name, xmlBytes, sharedStrings, dateStyleIndices)
+                parseWorksheet(name, xmlBytes, sharedStrings, dateStyleIndices, isDate1904)
             } else {
                 SpreadsheetSheet(name = name, rows = emptyList(), columnCount = 0)
             }
@@ -43,13 +44,30 @@ object XlsxParser {
         return DocumentContent.Spreadsheet(sheets)
     }
 
+    private fun detectDate1904(workbookBytes: ByteArray?): Boolean {
+        if (workbookBytes == null) return false
+        return runCatching {
+            val doc = OoxmlUtils.parseXml(workbookBytes)
+            val wbPr = doc.documentElement.firstChildElement("workbookPr")
+            val v = wbPr?.attr("date1904")
+            v == "1" || v.equals("true", ignoreCase = true)
+        }.getOrDefault(false)
+    }
+
     private fun parseSharedStrings(bytes: ByteArray?): List<String> {
         if (bytes == null) return emptyList()
         val doc = OoxmlUtils.parseXml(bytes)
         val result = ArrayList<String>()
         for (si in doc.documentElement.childElements("si")) {
-            val text = si.descendantElements("t").joinToString("") { it.textContent ?: "" }
-            result.add(text)
+            // Skip <rPh> phonetic ruby annotations by reading only direct <t> and <r>/<t> elements
+            val sb = StringBuilder()
+            for (child in si.childElements()) {
+                when (child.localName ?: child.nodeName.substringAfter(':')) {
+                    "t" -> sb.append(child.textContent ?: "")
+                    "r" -> child.firstChildElement("t")?.textContent?.let { sb.append(it) }
+                }
+            }
+            result.add(sb.toString())
         }
         return result
     }
@@ -94,10 +112,12 @@ object XlsxParser {
     private fun resolveSheetTargets(entries: Map<String, ByteArray>): List<Pair<String, String>> {
         val workbookBytes = OoxmlUtils.getEntry(entries, "xl/workbook.xml")
         if (workbookBytes != null) {
-            val rels = OoxmlUtils.parseRelationships(
-                OoxmlUtils.getEntry(entries, "xl/_rels/workbook.xml.rels"),
-                "xl",
-            )
+            val rels = runCatching {
+                OoxmlUtils.parseRelationships(
+                    OoxmlUtils.getEntry(entries, "xl/_rels/workbook.xml.rels"),
+                    "xl",
+                )
+            }.getOrDefault(emptyMap())
             val doc = OoxmlUtils.parseXml(workbookBytes)
             val result = ArrayList<Pair<String, String>>()
             for (sheetEl in doc.documentElement.descendantElements("sheet")) {
@@ -123,6 +143,7 @@ object XlsxParser {
         xmlBytes: ByteArray,
         sharedStrings: List<String>,
         dateStyleIndices: Set<Int>,
+        isDate1904: Boolean,
     ): SpreadsheetSheet {
         val doc = OoxmlUtils.parseXml(xmlBytes)
         val sheetData = doc.documentElement.firstChildElement("sheetData")
@@ -146,7 +167,7 @@ object XlsxParser {
                 fallbackColIndex = colIndex + 1
                 if (colIndex < 0 || colIndex >= MAX_COLUMNS) continue
 
-                val value = extractCellValue(cellEl, sharedStrings, dateStyleIndices)
+                val value = extractCellValue(cellEl, sharedStrings, dateStyleIndices, isDate1904)
                 if (value.isNotEmpty()) {
                     cellMap[colIndex] = value
                     if (colIndex > maxColIndex) maxColIndex = colIndex
@@ -175,6 +196,7 @@ object XlsxParser {
         cellEl: Element,
         sharedStrings: List<String>,
         dateStyleIndices: Set<Int>,
+        isDate1904: Boolean,
     ): String {
         val type = cellEl.attr("t")
         return when (type) {
@@ -198,7 +220,7 @@ object XlsxParser {
                 if (raw.isEmpty()) return ""
                 val styleIdx = cellEl.attr("s")?.toIntOrNull()
                 if (styleIdx != null && styleIdx in dateStyleIndices) {
-                    formatExcelDate(raw) ?: formatNumericValue(raw)
+                    formatExcelDate(raw, isDate1904) ?: formatNumericValue(raw)
                 } else {
                     formatNumericValue(raw)
                 }
@@ -206,16 +228,28 @@ object XlsxParser {
         }
     }
 
-    private fun formatExcelDate(raw: String): String? {
+    private fun formatExcelDate(raw: String, isDate1904: Boolean = false): String? {
         val serial = raw.toDoubleOrNull() ?: return null
-        if (serial < 1.0 || serial > 2958465.0) return null
+        if (serial < 0.0 || serial > 2958465.0) return null
+        // Time-only Excel serial values (e.g. 0.5 = 12:00)
+        if (serial < 1.0) {
+            val totalSeconds = kotlin.math.round(serial * 86400.0).toInt().coerceIn(0, 86399)
+            val hours = totalSeconds / 3600
+            val mins = (totalSeconds % 3600) / 60
+            return String.format(Locale.US, "%02d:%02d", hours, mins)
+        }
         val wholeDays = serial.toInt()
-        // Excel 1900 epoch has a leap-year bug for Feb 29, 1900 (day 60)
-        val adjustedDays = if (wholeDays > 60) wholeDays - 1 else wholeDays
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
             clear()
-            set(1899, Calendar.DECEMBER, 31, 0, 0, 0)
-            add(Calendar.DAY_OF_YEAR, adjustedDays)
+            if (isDate1904) {
+                set(1904, Calendar.JANUARY, 1, 0, 0, 0)
+                add(Calendar.DAY_OF_YEAR, wholeDays)
+            } else {
+                // Excel 1900 epoch has a leap-year bug for Feb 29, 1900 (day 60)
+                val adjustedDays = if (wholeDays > 60) wholeDays - 1 else wholeDays
+                set(1899, Calendar.DECEMBER, 31, 0, 0, 0)
+                add(Calendar.DAY_OF_YEAR, adjustedDays)
+            }
         }
         val fracDay = serial - wholeDays
         val pattern = if (fracDay > 0.0001) {
@@ -232,10 +266,24 @@ object XlsxParser {
 
     private fun formatNumericValue(raw: String): String {
         if (raw.isEmpty()) return ""
+        if (raw.length > 64) return raw
         return try {
             val bd = BigDecimal(raw).stripTrailingZeros()
-            if (bd.compareTo(BigDecimal.ZERO) == 0) "0" else bd.toPlainString()
+            if (bd.compareTo(BigDecimal.ZERO) == 0) {
+                "0"
+            } else {
+                // Guard against crafted huge exponents (e.g., 1E99999999) causing OOM in toPlainString()
+                val scale = bd.scale()
+                val intDigits = bd.precision() - scale
+                if (kotlin.math.abs(scale) <= 20 && intDigits <= 20) {
+                    bd.toPlainString()
+                } else {
+                    bd.toString()
+                }
+            }
         } catch (_: NumberFormatException) {
+            raw
+        } catch (_: ArithmeticException) {
             raw
         }
     }

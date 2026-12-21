@@ -145,16 +145,19 @@ object PdfExportConverter {
                     }
                     is DocxBlock.Image -> {
                         val bmp = decodeDownsampledBitmap(block.bytes, maxDim = 1600) ?: continue
-                        val scale = minOf(contentWidth.toFloat() / bmp.width.coerceAtLeast(1), 260f / bmp.height.coerceAtLeast(1), 1f)
-                        val drawW = (bmp.width * scale).toInt().coerceAtLeast(1)
-                        val drawH = (bmp.height * scale).toInt().coerceAtLeast(1)
-                        if (y + drawH > A4_H - MARGIN && y > MARGIN + 10f) {
-                            newPage()
+                        try {
+                            val scale = minOf(contentWidth.toFloat() / bmp.width.coerceAtLeast(1), 260f / bmp.height.coerceAtLeast(1), 1f)
+                            val drawW = (bmp.width * scale).toInt().coerceAtLeast(1)
+                            val drawH = (bmp.height * scale).toInt().coerceAtLeast(1)
+                            if (y + drawH > A4_H - MARGIN && y > MARGIN + 10f) {
+                                newPage()
+                            }
+                            val dst = Rect(MARGIN.toInt(), y.toInt(), MARGIN.toInt() + drawW, y.toInt() + drawH)
+                            canvas.drawBitmap(bmp, null, dst, null)
+                            y += drawH + 10f
+                        } finally {
+                            bmp.recycle()
                         }
-                        val dst = Rect(MARGIN.toInt(), y.toInt(), MARGIN.toInt() + drawW, y.toInt() + drawH)
-                        canvas.drawBitmap(bmp, null, dst, null)
-                        bmp.recycle()
-                        y += drawH + 10f
                     }
                 }
             }
@@ -312,6 +315,14 @@ object PdfExportConverter {
                 textSize = 11f
             }
 
+            if (content.slides.isEmpty()) {
+                val page = pdf.startPage(PdfDocument.PageInfo.Builder(slideW, slideH, 1).create())
+                page.canvas.drawColor(Color.WHITE)
+                page.canvas.drawRect(0f, 0f, slideW.toFloat(), 10f, accentPaint)
+                page.canvas.drawText("Empty Presentation", margin, 64f, titlePaint)
+                pdf.finishPage(page)
+            }
+
             content.slides.forEachIndexed { idx, slide ->
                 val page = pdf.startPage(PdfDocument.PageInfo.Builder(slideW, slideH, idx + 1).create())
                 val canvas = page.canvas
@@ -377,13 +388,16 @@ object PdfExportConverter {
                         }
                         is SlideElement.Image -> {
                             val bmp = decodeDownsampledBitmap(el.bytes, maxDim = 1600) ?: continue
-                            val remainingH = (slideH - y - 28f).coerceAtLeast(80f)
-                            val scale = minOf(availW.toFloat() / bmp.width.coerceAtLeast(1), remainingH / bmp.height.coerceAtLeast(1), 1f)
-                            val w = (bmp.width * scale).toInt().coerceAtLeast(1)
-                            val h = (bmp.height * scale).toInt().coerceAtLeast(1)
-                            canvas.drawBitmap(bmp, null, Rect(margin.toInt(), y.toInt(), margin.toInt() + w, y.toInt() + h), null)
-                            bmp.recycle()
-                            y += h + 12f
+                            try {
+                                val remainingH = (slideH - y - 28f).coerceAtLeast(80f)
+                                val scale = minOf(availW.toFloat() / bmp.width.coerceAtLeast(1), remainingH / bmp.height.coerceAtLeast(1), 1f)
+                                val w = (bmp.width * scale).toInt().coerceAtLeast(1)
+                                val h = (bmp.height * scale).toInt().coerceAtLeast(1)
+                                canvas.drawBitmap(bmp, null, Rect(margin.toInt(), y.toInt(), margin.toInt() + w, y.toInt() + h), null)
+                                y += h + 12f
+                            } finally {
+                                bmp.recycle()
+                            }
                         }
                     }
                 }
@@ -393,6 +407,12 @@ object PdfExportConverter {
         } finally {
             pdf.close()
         }
+    }
+
+    private fun renderMaxDimForPageCount(totalPages: Int): Float = when {
+        totalPages <= 15 -> 1800f
+        totalPages <= 40 -> 1300f
+        else -> 960f
     }
 
     /**
@@ -408,24 +428,28 @@ object PdfExportConverter {
         try {
             ParcelFileDescriptor.open(File(cacheFilePath), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
+                    require(renderer.pageCount > 0) { "This PDF has no pages." }
                     val startIdx = (startPage1Based - 1).coerceIn(0, renderer.pageCount - 1)
                     val endIdx = (endPage1Based - 1).coerceIn(startIdx, renderer.pageCount - 1)
+                    val maxDim = renderMaxDimForPageCount(endIdx - startIdx + 1)
                     var outPageNum = 1
                     for (idx in startIdx..endIdx) {
                         renderer.openPage(idx).use { srcPage ->
                             val w = srcPage.width.coerceAtLeast(1)
                             val h = srcPage.height.coerceAtLeast(1)
-                            // Render up to 2x DPI while capping max dimension at 2400 px to prevent OOM
-                            val scale = minOf(2f, 2400f / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
                             val bmpW = (w * scale).toInt().coerceAtLeast(1)
                             val bmpH = (h * scale).toInt().coerceAtLeast(1)
-                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-                            bmp.eraseColor(Color.WHITE)
-                            srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                            val dstPage = outPdf.startPage(PdfDocument.PageInfo.Builder(w, h, outPageNum++).create())
-                            dstPage.canvas.drawBitmap(bmp, null, Rect(0, 0, w, h), null)
-                            outPdf.finishPage(dstPage)
-                            bmp.recycle()
+                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
+                            try {
+                                bmp.eraseColor(Color.WHITE)
+                                srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                val dstPage = outPdf.startPage(PdfDocument.PageInfo.Builder(w, h, outPageNum++).create())
+                                dstPage.canvas.drawBitmap(bmp, null, Rect(0, 0, w, h), null)
+                                outPdf.finishPage(dstPage)
+                            } finally {
+                                bmp.recycle()
+                            }
                         }
                     }
                 }
@@ -446,19 +470,23 @@ object PdfExportConverter {
     ) {
         ParcelFileDescriptor.open(File(cacheFilePath), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { renderer ->
+                require(renderer.pageCount > 0) { "This PDF has no pages." }
                 val safeIdx = pageIndex0Based.coerceIn(0, renderer.pageCount - 1)
                 renderer.openPage(safeIdx).use { page ->
                     val w = page.width.coerceAtLeast(1)
                     val h = page.height.coerceAtLeast(1)
-                    val scale = minOf(2f, 2400f / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                    val scale = minOf(2f, 2200f / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
                     val bmpW = (w * scale).toInt().coerceAtLeast(1)
                     val bmpH = (h * scale).toInt().coerceAtLeast(1)
                     val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(Color.WHITE)
-                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                    bmp.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
-                    outputStream.flush()
-                    bmp.recycle()
+                    try {
+                        bmp.eraseColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                        outputStream.flush()
+                    } finally {
+                        bmp.recycle()
+                    }
                 }
             }
         }
@@ -492,9 +520,11 @@ object PdfExportConverter {
         try {
             var pageNum = 0
             for (uri in imageUris) {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { readCappedStream(it, 25L * 1024L * 1024L) }
-                    ?: continue
-                val bmp = decodeDownsampledBitmap(bytes, maxDim = 1800) ?: continue
+                val bmp = com.example.docviewer.scanner.DocumentEdgeScanner.loadOrientedBitmap(
+                    context = context,
+                    uri = uri,
+                    maxDim = 1800,
+                ) ?: continue
                 try {
                     val landscape = bmp.width > bmp.height
                     val pageW = if (landscape) A4_H else A4_W
@@ -536,6 +566,10 @@ object PdfExportConverter {
     ) {
         require(pdfUris.size >= 2) { "Select at least 2 PDF files to merge." }
         val tempDir = File(context.cacheDir, "pdf_merge_tmp").apply { mkdirs() }
+        val staleCutoff = System.currentTimeMillis() - 15 * 60 * 1000L
+        tempDir.listFiles()?.forEach { f ->
+            if (f.lastModified() < staleCutoff) runCatching { f.delete() }
+        }
         val outPdf = PdfDocument()
         var outPageNum = 0
         try {
@@ -543,19 +577,22 @@ object PdfExportConverter {
                 val tmp = File.createTempFile("merge_", ".pdf", tempDir)
                 try {
                     context.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(tmp).use { output -> input.copyTo(output) }
+                        FileOutputStream(tmp).use { output ->
+                            com.example.docviewer.parser.DocumentLoader.copyStreamWithCap(input, output)
+                        }
                     } ?: continue
 
                     ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                         PdfRenderer(pfd).use { renderer ->
+                            val maxDim = renderMaxDimForPageCount(outPageNum + renderer.pageCount)
                             for (idx in 0 until renderer.pageCount) {
                                 renderer.openPage(idx).use { srcPage ->
                                     val w = srcPage.width.coerceAtLeast(1)
                                     val h = srcPage.height.coerceAtLeast(1)
-                                    val scale = minOf(2f, 2000f / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                                    val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
                                     val bmpW = (w * scale).toInt().coerceAtLeast(1)
                                     val bmpH = (h * scale).toInt().coerceAtLeast(1)
-                                    val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                                    val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
                                     try {
                                         bmp.eraseColor(Color.WHITE)
                                         srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
@@ -596,7 +633,9 @@ object PdfExportConverter {
         try {
             ParcelFileDescriptor.open(File(cacheFilePath), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
-                    val targetPage = signature.pageIndex0Based.coerceIn(0, (renderer.pageCount - 1).coerceAtLeast(0))
+                    require(renderer.pageCount > 0) { "This PDF has no pages." }
+                    val targetPage = signature.pageIndex0Based.coerceIn(0, renderer.pageCount - 1)
+                    val maxDim = renderMaxDimForPageCount(renderer.pageCount)
                     val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = signature.strokeColorArgb
                         style = Paint.Style.STROKE
@@ -609,10 +648,10 @@ object PdfExportConverter {
                         renderer.openPage(idx).use { srcPage ->
                             val w = srcPage.width.coerceAtLeast(1)
                             val h = srcPage.height.coerceAtLeast(1)
-                            val scale = minOf(2f, 2200f / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
                             val bmpW = (w * scale).toInt().coerceAtLeast(1)
                             val bmpH = (h * scale).toInt().coerceAtLeast(1)
-                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
                             try {
                                 bmp.eraseColor(Color.WHITE)
                                 srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
@@ -718,14 +757,15 @@ object PdfExportConverter {
         try {
             ParcelFileDescriptor.open(File(existingPdfPath), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
+                    val maxDim = renderMaxDimForPageCount(renderer.pageCount + extraImageBytes.size)
                     for (idx in 0 until renderer.pageCount) {
                         renderer.openPage(idx).use { srcPage ->
                             val w = srcPage.width.coerceAtLeast(1)
                             val h = srcPage.height.coerceAtLeast(1)
-                            val scale = minOf(2f, 2000f / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
                             val bmpW = (w * scale).toInt().coerceAtLeast(1)
                             val bmpH = (h * scale).toInt().coerceAtLeast(1)
-                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.RGB_565)
                             try {
                                 bmp.eraseColor(Color.WHITE)
                                 srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
@@ -768,21 +808,5 @@ object PdfExportConverter {
         } finally {
             outPdf.close()
         }
-    }
-
-    private fun readCappedStream(input: java.io.InputStream, maxBytes: Long): ByteArray {
-        val baos = ByteArrayOutputStream()
-        val buf = ByteArray(16384)
-        var total = 0L
-        while (true) {
-            val read = input.read(buf)
-            if (read <= 0) break
-            total += read
-            if (total > maxBytes) {
-                throw IllegalArgumentException("Image file exceeds ${maxBytes / (1024 * 1024)} MB safety limit.")
-            }
-            baos.write(buf, 0, read)
-        }
-        return baos.toByteArray()
     }
 }

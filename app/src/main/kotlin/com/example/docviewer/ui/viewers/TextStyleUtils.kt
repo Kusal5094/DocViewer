@@ -63,6 +63,7 @@ fun openUrlSafely(context: Context, rawUrl: String) {
 
     runCatching {
         val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)

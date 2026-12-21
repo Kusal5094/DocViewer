@@ -50,7 +50,7 @@ fun ProPaywallSheet(
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = "You are running an open-source community build. Download the official signed DocViewer release APK or Google Play build to unlock Pro editing, signing, and offline conversion.",
+                text = "You are running an open-source community build. Download the official signed DocViewer release APK or Google Play build to unlock Smart Document & ID Scanning, Pro editing, signing, and offline conversion.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

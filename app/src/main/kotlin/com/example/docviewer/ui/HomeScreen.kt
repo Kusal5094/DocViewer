@@ -70,6 +70,7 @@ fun HomeScreen(
     selectedFilter: DocumentType?,
     isPro: Boolean,
     appLanguage: AppLanguage,
+    proPriceText: String = BuildConfig.PAYMENT_AMOUNT,
     onSelectLanguage: (AppLanguage) -> Unit,
     onOpenPremium: () -> Unit,
     onOpenScanner: () -> Unit,
@@ -87,7 +88,8 @@ fun HomeScreen(
     var recentSearch by rememberSaveable { mutableStateOf("") }
     var showCreateDocDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
-    val strings = AppStrings.of(appLanguage, BuildConfig.PAYMENT_AMOUNT)
+    var showClearRecentsConfirm by remember { mutableStateOf(false) }
+    val strings = AppStrings.of(appLanguage, proPriceText)
     val goldLabelColor = if (isSystemInDarkTheme()) StarGoldDarkText else StarGoldLightText
 
     val matchingFiles = recentFiles.filter { item ->
@@ -111,6 +113,8 @@ fun HomeScreen(
                             text = "DocViewer",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = "PDF • Word • Excel • PPTX",
@@ -147,11 +151,12 @@ fun HomeScreen(
                         }
                     }
                     Surface(
-                        onClick = { if (!isPro) onOpenPremium() },
+                        onClick = { onOpenPremium() },
+                        enabled = !isPro,
                         shape = RoundedCornerShape(999.dp),
                         color = StarGold.copy(alpha = if (isPro) 0.16f else 0.22f),
                         border = BorderStroke(1.dp, StarGold),
-                        modifier = Modifier.padding(end = 6.dp),
+                        modifier = Modifier.padding(end = 10.dp),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -160,7 +165,7 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = AppIcons.Crown,
-                                contentDescription = if (isPro) "DocViewer Pro active" else strings.premium,
+                                contentDescription = if (isPro) "DocViewer Pro active" else null,
                                 tint = goldLabelColor,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -169,14 +174,6 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = goldLabelColor,
-                            )
-                        }
-                    }
-                    if (hasUnstarredRecents) {
-                        IconButton(onClick = onClearRecents) {
-                            Icon(
-                                imageVector = AppIcons.DeleteSweep,
-                                contentDescription = "Clear unstarred recent files",
                             )
                         }
                     }
@@ -371,7 +368,7 @@ fun HomeScreen(
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = "Starred Documents",
+                            text = strings.starredTitle,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -401,13 +398,20 @@ fun HomeScreen(
                         .padding(top = 4.dp),
                 ) {
                     Text(
-                        text = "Recent Files",
+                        text = strings.recentFilesTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    if (selectedFilter != null) {
-                        TextButton(onClick = { onSelectFilter(null) }) {
-                            Text("Show All")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (selectedFilter != null) {
+                            TextButton(onClick = { onSelectFilter(null) }) {
+                                Text("Show All")
+                            }
+                        }
+                        if (hasUnstarredRecents) {
+                            TextButton(onClick = { showClearRecentsConfirm = true }) {
+                                Text("Clear")
+                            }
                         }
                     }
                 }
@@ -416,8 +420,11 @@ fun HomeScreen(
             if (regularRecents.isEmpty() && starredFiles.isEmpty()) {
                 item {
                     EmptyRecentsCard(
+                        strings = strings,
+                        searchQuery = recentSearch.trim(),
                         hasFilter = selectedFilter != null,
                         filterLabel = selectedFilter?.shortLabel.orEmpty(),
+                        onClearSearch = { recentSearch = "" },
                         onPickFile = onPickFile,
                     )
                 }
@@ -454,6 +461,29 @@ fun HomeScreen(
                 onCreateNewDocument(docType, title)
             },
             onDismiss = { showCreateDocDialog = false },
+        )
+    }
+
+    if (showClearRecentsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearRecentsConfirm = false },
+            title = { Text("Clear recent files?") },
+            text = { Text("This clears unstarred recent history. Your Starred documents will be kept.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearRecentsConfirm = false
+                        onClearRecents()
+                    },
+                ) {
+                    Text("Clear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearRecentsConfirm = false }) {
+                    Text(strings.cancelBtn)
+                }
+            },
         )
     }
 
@@ -553,12 +583,14 @@ private fun CreateNewDocumentDialog(
                             onClick = { selectedType = type },
                             label = {
                                 Text(
-                                    when (type) {
+                                    text = when (type) {
                                         DocumentType.DOCX -> "Word"
                                         DocumentType.XLSX -> "Excel"
                                         DocumentType.PPTX -> "PPTX"
                                         else -> type.shortLabel
-                                    }
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             },
                             modifier = Modifier.weight(1f),
@@ -768,8 +800,11 @@ private fun RecentDocumentRow(
 
 @Composable
 private fun EmptyRecentsCard(
+    strings: LocalizedStrings,
+    searchQuery: String,
     hasFilter: Boolean,
     filterLabel: String,
+    onClearSearch: () -> Unit,
     onPickFile: () -> Unit,
 ) {
     Surface(
@@ -783,17 +818,31 @@ private fun EmptyRecentsCard(
             modifier = Modifier.padding(24.dp),
         ) {
             Text(
-                text = if (hasFilter) "No recent $filterLabel files" else "No recent documents yet",
+                text = when {
+                    searchQuery.isNotEmpty() -> "No matching files for \"$searchQuery\""
+                    hasFilter -> "No recent $filterLabel files"
+                    else -> strings.noRecentDocs
+                },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
             )
             Text(
-                text = "Tap 'Open File' to browse your device, or open any supported document from your Files app.",
+                text = if (searchQuery.isNotEmpty()) {
+                    "Try a different filename or clear the search filter."
+                } else {
+                    strings.emptyRecentsHint
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            TextButton(onClick = onPickFile) {
-                Text("Browse Files")
+            if (searchQuery.isNotEmpty()) {
+                TextButton(onClick = onClearSearch) {
+                    Text("Clear Search")
+                }
+            } else {
+                TextButton(onClick = onPickFile) {
+                    Text(strings.browseFiles)
+                }
             }
         }
     }

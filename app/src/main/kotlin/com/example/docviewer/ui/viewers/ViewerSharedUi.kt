@@ -28,13 +28,13 @@ fun readingTextFieldColors(readingTheme: ReadingTheme): TextFieldColors =
         unfocusedTextColor = readingTheme.text,
         focusedContainerColor = readingTheme.surface,
         unfocusedContainerColor = readingTheme.surface,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        focusedBorderColor = readingTheme.accent,
         unfocusedBorderColor = readingTheme.border,
-        focusedLabelColor = MaterialTheme.colorScheme.primary,
+        focusedLabelColor = readingTheme.accent,
         unfocusedLabelColor = readingTheme.secondaryText,
         focusedPlaceholderColor = readingTheme.secondaryText,
         unfocusedPlaceholderColor = readingTheme.secondaryText,
-        cursorColor = MaterialTheme.colorScheme.primary,
+        cursorColor = readingTheme.accent,
     )
 
 /**
@@ -54,7 +54,7 @@ fun QuickTopBottomButtons(
             color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
             shape = CircleShape,
             shadowElevation = 4.dp,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             IconButton(onClick = onGoTop) {
                 Icon(
@@ -69,7 +69,7 @@ fun QuickTopBottomButtons(
             color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
             shape = CircleShape,
             shadowElevation = 4.dp,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             IconButton(onClick = onGoBottom) {
                 Icon(

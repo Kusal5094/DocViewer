@@ -3,9 +3,11 @@ package com.example.docviewer.parser
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
+import org.xml.sax.InputSource
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.StringReader
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -69,6 +71,13 @@ object OoxmlUtils {
     }
 
     fun parseXml(bytes: ByteArray): Document {
+        // Explicit DTD/ENTITY guard because Android's Harmony parser ignores Xerces disallow-doctype-decl
+        val headerSample = String(bytes, 0, minOf(bytes.size, 8192), Charsets.UTF_8)
+        if (headerSample.contains("<!DOCTYPE", ignoreCase = true) ||
+            headerSample.contains("<!ENTITY", ignoreCase = true)
+        ) {
+            throw SecurityException("XML DTD/ENTITY declarations are blocked for security.")
+        }
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
             runCatching { isExpandEntityReferences = false }
@@ -80,7 +89,10 @@ object OoxmlUtils {
             setFeatureSafely("http://xml.org/sax/features/external-general-entities", false)
             setFeatureSafely("http://xml.org/sax/features/external-parameter-entities", false)
         }
-        return factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+        val builder = factory.newDocumentBuilder().apply {
+            setEntityResolver { _, _ -> InputSource(StringReader("")) }
+        }
+        return builder.parse(ByteArrayInputStream(bytes))
     }
 
     private fun DocumentBuilderFactory.setFeatureSafely(feature: String, value: Boolean) {

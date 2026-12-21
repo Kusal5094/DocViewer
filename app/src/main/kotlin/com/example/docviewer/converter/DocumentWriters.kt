@@ -81,18 +81,23 @@ object DocumentWriters {
                 }
                 is DocxBlock.Image -> {
                     val (ext, _) = detectImageFormat(block.bytes)
-                    val imgName = "image${nextImgId++}.$ext"
+                    val imgId = nextImgId++
+                    val imgName = "image$imgId.$ext"
                     val rId = "rId${nextRelId++}"
                     entries["word/media/$imgName"] = block.bytes
                     rels.add(Triple(rId, "media/$imgName", false))
+                    val (cx, cy) = computeDocxImageExtentEmus(block.bytes)
+                    val descrAttr = block.description?.takeIf { it.isNotBlank() }?.let { """ descr="${escapeXml(it)}"""" }.orEmpty()
                     bodyXml.append(
                         """<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">""" +
-                            """<wp:extent cx="4572000" cy="3048000"/>""" +
-                            """<wp:docPr id="$nextImgId" name="$imgName"/>""" +
+                            """<wp:extent cx="$cx" cy="$cy"/>""" +
+                            """<wp:docPr id="$imgId" name="$imgName"$descrAttr/>""" +
                             """<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">""" +
                             """<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">""" +
                             """<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">""" +
-                            """<pic:blipFill><a:blip r:embed="$rId"/></pic:blipFill>""" +
+                            """<pic:nvPicPr><pic:cNvPr id="$imgId" name="$imgName"$descrAttr/><pic:cNvPicPr/></pic:nvPicPr>""" +
+                            """<pic:blipFill><a:blip r:embed="$rId"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>""" +
+                            """<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$cx" cy="$cy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>""" +
                             """</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"""
                     )
                 }
@@ -178,10 +183,11 @@ object DocumentWriters {
             listOf(SpreadsheetSheet(name = "Sheet1", rows = emptyList(), columnCount = 0))
         }
 
+        val usedSheetNames = HashSet<String>()
         safeSheets.forEachIndexed { idx, sheet ->
             val sheetNum = idx + 1
             val rId = "rId$sheetNum"
-            val safeName = sanitizeSheetName(sheet.name, sheetNum)
+            val safeName = deduplicateSheetName(sanitizeSheetName(sheet.name, sheetNum), usedSheetNames)
             sheetsXml.append("""<sheet name="${escapeXml(safeName)}" sheetId="$sheetNum" r:id="$rId"/>""")
             wbRelsXml.append(
                 """<Relationship Id="$rId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$sheetNum.xml"/>"""
@@ -251,11 +257,24 @@ object DocumentWriters {
             val safeSheets = content.sheets.ifEmpty {
                 listOf(SpreadsheetSheet(name = "Sheet1", rows = emptyList(), columnCount = 0))
             }
+            val usedSheetNames = HashSet<String>()
             safeSheets.forEachIndexed { idx, sheet ->
-                val ws = wb.createSheet(sanitizeSheetName(sheet.name, idx + 1), idx)
+                val uniqueName = deduplicateSheetName(sanitizeSheetName(sheet.name, idx + 1), usedSheetNames)
+                val ws = wb.createSheet(uniqueName, idx)
+                val maxBiffRow = 65_535
+                val maxBiffCol = 255
+                var lastWrittenRow = -1
                 sheet.rows.forEachIndexed { rowIdx, row ->
-                    val targetRow = (row.rowNumber - 1).coerceAtLeast(rowIdx)
+                    val desiredRow = (row.rowNumber - 1).coerceAtLeast(rowIdx)
+                    val targetRow = if (desiredRow <= maxBiffRow && desiredRow > lastWrittenRow) {
+                        desiredRow
+                    } else {
+                        lastWrittenRow + 1
+                    }
+                    if (targetRow > maxBiffRow) return@forEachIndexed
+                    lastWrittenRow = targetRow
                     row.cells.forEachIndexed { colIdx, value ->
+                        if (colIdx > maxBiffCol) return@forEachIndexed
                         if (value.isNotEmpty()) {
                             val num = parseNumericCellIfSafe(value)
                             if (num != null) {
@@ -338,6 +357,7 @@ object DocumentWriters {
                                 if (run.bold) shapes.append(""" b="1"""")
                                 if (run.italic) shapes.append(""" i="1"""")
                                 if (run.underline) shapes.append(""" u="sng"""")
+                                if (run.strikethrough) shapes.append(""" strike="sngStrike"""")
                                 if (run.fontSizeSp != null) shapes.append(""" sz="${(run.fontSizeSp * 100f).toInt()}"""")
                                 shapes.append(">")
                                 if (run.colorHex != null) {
@@ -355,15 +375,23 @@ object DocumentWriters {
                         shapes.append("</p:txBody></p:sp>")
                     }
                     is SlideElement.Table -> {
-                        shapes.append("""<p:graphicFrame><a:graphic><a:graphicData><a:tbl>""")
+                        val maxCols = (el.rows.maxOfOrNull { it.size } ?: 1).coerceAtLeast(1)
+                        val colWidth = (7_500_000L / maxCols).coerceAtLeast(457_200L)
+                        shapes.append(
+                            """<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${shapeId++}" name="Table"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>""" +
+                                """<p:xfrm><a:off x="457200" y="1371600"/><a:ext cx="8229600" cy="4572000"/></p:xfrm>""" +
+                                """<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid>"""
+                        )
+                        repeat(maxCols) { shapes.append("""<a:gridCol w="$colWidth"/>""") }
+                        shapes.append("</a:tblGrid>")
                         for (row in el.rows) {
-                            shapes.append("<a:tr>")
+                            shapes.append("""<a:tr h="370840">""")
                             for (cell in row) {
                                 shapes.append("<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>")
                                 for (line in cell.split('\n')) {
                                     shapes.append("<a:p><a:r><a:t>${escapeXml(line)}</a:t></a:r></a:p>")
                                 }
-                                shapes.append("</a:txBody></a:tc>")
+                                shapes.append("</a:txBody><a:tcPr/></a:tc>")
                             }
                             shapes.append("</a:tr>")
                         }
@@ -375,9 +403,11 @@ object DocumentWriters {
                         val imgRId = "rId${nextSlideRelId++}"
                         entries["ppt/media/$imgName"] = el.bytes
                         slideRels.add(Triple(imgRId, "image", "../media/$imgName"))
+                        val (cx, cy) = computeDocxImageExtentEmus(el.bytes)
                         shapes.append(
                             """<p:pic><p:nvPicPr><p:cNvPr id="${shapeId++}" name="$imgName"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>""" +
-                                """<p:blipFill><a:blip r:embed="$imgRId"/></p:blipFill></p:pic>"""
+                                """<p:blipFill><a:blip r:embed="$imgRId"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>""" +
+                                """<p:spPr><a:xfrm><a:off x="457200" y="1371600"/><a:ext cx="$cx" cy="$cy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"""
                         )
                     }
                 }
@@ -386,11 +416,15 @@ object DocumentWriters {
             if (!slide.notes.isNullOrBlank()) {
                 val noteRId = "rId${nextSlideRelId++}"
                 slideRels.add(Triple(noteRId, "notesSlide", "../notesSlides/notesSlide$slideNum.xml"))
+                overrides.append(
+                    """<Override PartName="/ppt/notesSlides/notesSlide$slideNum.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>"""
+                )
                 val notesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-  <p:cSld><p:spTree><p:sp>
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp>
     <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr>
+    <p:spPr/>
     <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>${escapeXml(slide.notes)}</a:t></a:r></a:p></p:txBody>
   </p:sp></p:spTree></p:cSld>
 </p:notes>"""
@@ -401,7 +435,7 @@ object DocumentWriters {
 <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <p:cSld><p:spTree>$shapes</p:spTree></p:cSld>
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>$shapes</p:spTree></p:cSld>
 </p:sld>"""
             entries["ppt/slides/slide$slideNum.xml"] = slideXml.toByteArray(StandardCharsets.UTF_8)
 
@@ -534,13 +568,13 @@ object DocumentWriters {
      * preserves phone numbers (+94..., 07...), 12-digit NICs / account numbers (>11 digits),
      * and leading-zero codes as text while accurately keeping 0, 0.5, -42.5, etc. as numbers.
      */
+    private val STRICT_DECIMAL_REGEX = Regex("^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$")
+
     internal fun parseNumericCellIfSafe(value: String): Double? {
         if (value.isEmpty() || value != value.trim()) return null
-        if (value.startsWith("+")) return null
-        val unsigned = if (value.startsWith("-")) value.substring(1) else value
-        if (unsigned.isEmpty()) return null
-        if (unsigned.startsWith("0") && unsigned != "0" && !unsigned.startsWith("0.")) return null
-        val digitCount = unsigned.count { it.isDigit() }
+        // Strict regex rejects Java float suffixes ('123D', '10F'), leading '+', leading-zero codes ('071...'), etc.
+        if (!STRICT_DECIMAL_REGEX.matches(value)) return null
+        val digitCount = value.count { it.isDigit() }
         if (digitCount > 11) return null
         val num = value.toDoubleOrNull() ?: return null
         return if (num.isFinite()) num else null
@@ -581,15 +615,84 @@ object DocumentWriters {
         return cleaned.ifBlank { "Sheet$index" }
     }
 
-    private fun escapeXml(input: String): String = buildString(input.length) {
+    private fun deduplicateSheetName(base: String, usedLower: MutableSet<String>): String {
+        if (usedLower.add(base.lowercase())) return base
+        var n = 2
+        while (true) {
+            val suffix = " ($n)"
+            val candidate = base.take((31 - suffix.length).coerceAtLeast(1)).trimEnd() + suffix
+            if (usedLower.add(candidate.lowercase())) return candidate
+            n++
+        }
+    }
+
+    /**
+     * Reads PNG/JPEG pixel dimensions (pure JVM) to preserve aspect ratio in DOCX/PPTX EMUs.
+     * Falls back to 5" x 3.33" if format/dimensions cannot be read.
+     */
+    private fun computeDocxImageExtentEmus(bytes: ByteArray): Pair<Long, Long> {
+        val (wPx, hPx) = readImagePixelDimensions(bytes) ?: return 4_572_000L to 3_048_000L
+        if (wPx <= 0 || hPx <= 0) return 4_572_000L to 3_048_000L
+        val maxW = 5_486_400L // ~6.0 inches
+        val maxH = 6_858_000L // ~7.5 inches
+        val ratio = wPx.toDouble() / hPx.toDouble()
+        var cx = maxW
+        var cy = (cx / ratio).toLong().coerceAtLeast(457_200L)
+        if (cy > maxH) {
+            cy = maxH
+            cx = (cy * ratio).toLong().coerceAtLeast(457_200L)
+        }
+        return cx to cy
+    }
+
+    private fun readImagePixelDimensions(bytes: ByteArray): Pair<Int, Int>? {
+        // PNG IHDR header: bytes 16..23
+        if (bytes.size >= 24 &&
+            (bytes[0].toInt() and 0xFF) == 0x89 &&
+            bytes[1] == 'P'.code.toByte() &&
+            bytes[2] == 'N'.code.toByte() &&
+            bytes[3] == 'G'.code.toByte()
+        ) {
+            val w = ((bytes[16].toInt() and 0xFF) shl 24) or ((bytes[17].toInt() and 0xFF) shl 16) or
+                ((bytes[18].toInt() and 0xFF) shl 8) or (bytes[19].toInt() and 0xFF)
+            val h = ((bytes[20].toInt() and 0xFF) shl 24) or ((bytes[21].toInt() and 0xFF) shl 16) or
+                ((bytes[22].toInt() and 0xFF) shl 8) or (bytes[23].toInt() and 0xFF)
+            return if (w > 0 && h > 0) w to h else null
+        }
+        // JPEG SOF0/SOF2 marker scan
+        if (bytes.size >= 4 && (bytes[0].toInt() and 0xFF) == 0xFF && (bytes[1].toInt() and 0xFF) == 0xD8) {
+            var pos = 2
+            while (pos + 9 < bytes.size) {
+                if ((bytes[pos].toInt() and 0xFF) != 0xFF) break
+                val marker = bytes[pos + 1].toInt() and 0xFF
+                pos += 2
+                if (marker == 0xD8 || marker == 0xD9) continue
+                val segLen = ((bytes[pos].toInt() and 0xFF) shl 8) or (bytes[pos + 1].toInt() and 0xFF)
+                if (segLen < 2 || pos + segLen > bytes.size) break
+                if (marker in 0xC0..0xC3 && segLen >= 7) {
+                    val h = ((bytes[pos + 3].toInt() and 0xFF) shl 8) or (bytes[pos + 4].toInt() and 0xFF)
+                    val w = ((bytes[pos + 5].toInt() and 0xFF) shl 8) or (bytes[pos + 6].toInt() and 0xFF)
+                    return if (w > 0 && h > 0) w to h else null
+                }
+                pos += segLen
+            }
+        }
+        return null
+    }
+
+    internal fun escapeXml(input: String): String = buildString(input.length) {
         for (ch in input) {
-            when (ch) {
-                '&' -> append("&amp;")
-                '<' -> append("&lt;")
-                '>' -> append("&gt;")
-                '"' -> append("&quot;")
-                '\'' -> append("&apos;")
-                else -> append(ch)
+            when {
+                ch == '&' -> append("&amp;")
+                ch == '<' -> append("&lt;")
+                ch == '>' -> append("&gt;")
+                ch == '"' -> append("&quot;")
+                ch == '\'' -> append("&apos;")
+                // Strip illegal XML 1.0 control characters so Office/LibreOffice never throw SAXParseException
+                ch == '\t' || ch == '\n' || ch == '\r' ||
+                    ch in '\u0020'..'\uD7FF' ||
+                    ch in '\uE000'..'\uFFFD' -> append(ch)
+                Character.isSurrogate(ch) -> append(ch)
             }
         }
     }

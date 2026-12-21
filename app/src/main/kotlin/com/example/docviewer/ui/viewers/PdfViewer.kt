@@ -113,16 +113,23 @@ fun PdfViewer(
     val renderMutex = remember(content.cacheFilePath) { Mutex() }
     val isDisposed = remember(content.cacheFilePath) { AtomicBoolean(false) }
     val bitmapCache = remember(content.cacheFilePath) {
-        object : LruCache<Int, Bitmap>(6) {}
+        val maxKb = minOf(48 * 1024, (Runtime.getRuntime().maxMemory() / 1024L / 8L).toInt().coerceAtLeast(16 * 1024))
+        object : LruCache<Int, Bitmap>(maxKb) {
+            override fun sizeOf(key: Int, value: Bitmap): Int = (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
     }
 
     val holder = remember(content.cacheFilePath) {
-        runCatching {
+        var pfd: ParcelFileDescriptor? = null
+        try {
             val file = File(content.cacheFilePath)
-            val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             val renderer = PdfRenderer(pfd)
             Pair(pfd, renderer)
-        }.getOrNull()
+        } catch (_: Throwable) {
+            runCatching { pfd?.close() }
+            null
+        }
     }
 
     if (holder == null) {
@@ -213,6 +220,7 @@ fun PdfViewer(
                 with(density) { (baseWidthDp * 2.0f).roundToPx().coerceIn(900, 2200) }
             }
 
+            val latestZoomScale by androidx.compose.runtime.rememberUpdatedState(zoomScale)
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(vertical = 12.dp, horizontal = 12.dp),
@@ -220,11 +228,12 @@ fun PdfViewer(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(zoomScale) {
+                    .pointerInput(Unit) {
                         detectTapGestures(
                             onDoubleTap = { tapOffset ->
-                                val nextZoom = if (zoomScale > 1.15f) 1.0f else 1.85f
-                                val ratio = nextZoom / zoomScale
+                                val currentZoom = latestZoomScale
+                                val nextZoom = if (currentZoom > 1.15f) 1.0f else 1.85f
+                                val ratio = nextZoom / currentZoom
                                 onZoomChange(nextZoom)
                                 val deltaX = (horizontalScroll.value + tapOffset.x) * (ratio - 1f)
                                 val deltaY = (listState.firstVisibleItemScrollOffset + tapOffset.y) * (ratio - 1f)
@@ -240,6 +249,7 @@ fun PdfViewer(
             ) {
                 items(count = content.pageCount, key = { it }) { pageIndex ->
                     PdfPageCard(
+                        cacheKey = content.cacheFilePath,
                         pageIndex = pageIndex,
                         totalPages = content.pageCount,
                         renderer = holder.second,
@@ -367,6 +377,7 @@ private fun JumpToPageDialog(
 
 @Composable
 private fun PdfPageCard(
+    cacheKey: String,
     pageIndex: Int,
     totalPages: Int,
     renderer: PdfRenderer,
@@ -377,10 +388,13 @@ private fun PdfPageCard(
     invertColors: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    var renderedBitmap by remember(pageIndex) { mutableStateOf(bitmapCache.get(pageIndex)) }
-    var aspectRatio by remember(pageIndex) { mutableStateOf(595f / 842f) }
+    var renderedBitmap by remember(cacheKey, pageIndex) { mutableStateOf(bitmapCache.get(pageIndex)) }
+    var aspectRatio by remember(cacheKey, pageIndex) { mutableStateOf(595f / 842f) }
+    var renderFailed by remember(cacheKey, pageIndex) { mutableStateOf(false) }
+    var retryCounter by remember(cacheKey, pageIndex) { mutableStateOf(0) }
 
-    LaunchedEffect(pageIndex, targetWidthPx) {
+    LaunchedEffect(cacheKey, pageIndex, targetWidthPx, retryCounter) {
+        renderFailed = false
         val cached = bitmapCache.get(pageIndex)
         if (cached != null) {
             renderedBitmap = cached
@@ -395,8 +409,8 @@ private fun PdfPageCard(
                     renderer.openPage(pageIndex).use { page ->
                         val ratio = page.width.toFloat() / page.height.toFloat().coerceAtLeast(1f)
                         val width = targetWidthPx
-                        val height = (width / ratio).toInt().coerceIn(200, 3600)
-                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        val height = (width / ratio).toInt().coerceIn(200, 3400)
+                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
                         bitmap.eraseColor(AndroidColor.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bitmapCache.put(pageIndex, bitmap)
@@ -408,6 +422,8 @@ private fun PdfPageCard(
         if (bmp != null) {
             aspectRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
             renderedBitmap = bmp
+        } else if (!isDisposed.get()) {
+            renderFailed = true
         }
     }
 
@@ -438,13 +454,25 @@ private fun PdfPageCard(
                         .background(if (invertColors) Color(0xFF1A1A1A) else Color.White),
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Page ${pageIndex + 1}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (invertColors) Color.LightGray else Color.Gray,
-                        )
+                        if (renderFailed) {
+                            Text(
+                                text = "Could not render Page ${pageIndex + 1}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (invertColors) Color.LightGray else Color.Gray,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            TextButton(onClick = { retryCounter++ }) {
+                                Text("Retry")
+                            }
+                        } else {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Page ${pageIndex + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (invertColors) Color.LightGray else Color.Gray,
+                            )
+                        }
                     }
                 }
             }

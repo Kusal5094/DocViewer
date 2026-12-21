@@ -62,8 +62,8 @@ object PptxParser {
         val slideDir = slidePath.substringBeforeLast('/', "")
         val relsPath = if (slideDir.isEmpty()) "_rels/$slideFileName.rels" else "$slideDir/_rels/$slideFileName.rels"
         val relsBytes = OoxmlUtils.getEntry(entries, relsPath)
-        val slideRels = OoxmlUtils.parseRelationships(relsBytes, slideDir)
-        val externalRels = OoxmlUtils.parseExternalRelationships(relsBytes)
+        val slideRels = runCatching { OoxmlUtils.parseRelationships(relsBytes, slideDir) }.getOrDefault(emptyMap())
+        val externalRels = runCatching { OoxmlUtils.parseExternalRelationships(relsBytes) }.getOrDefault(emptyMap())
 
         val doc = OoxmlUtils.parseXml(slideBytes)
         val spTree = doc.documentElement
@@ -85,7 +85,7 @@ object PptxParser {
         }
 
         val notesPath = slideRels.values.firstOrNull { it.contains("notesSlides/notesSlide", ignoreCase = true) }
-        val notes = notesPath?.let { OoxmlUtils.getEntry(entries, it) }?.let { extractNotes(it) }
+        val notes = notesPath?.let { OoxmlUtils.getEntry(entries, it) }?.let { runCatching { extractNotes(it) }.getOrNull() }
 
         return PptxSlide(
             index = index,
@@ -177,6 +177,12 @@ object PptxParser {
                 }
                 "grpSp" -> {
                     extractShapeTree(child, entries, slideRels, externalRels, elements, onTitleFound)
+                }
+                "AlternateContent" -> {
+                    val chosen = child.firstChildElement("Choice") ?: child.firstChildElement("Fallback")
+                    if (chosen != null) {
+                        extractShapeTree(chosen, entries, slideRels, externalRels, elements, onTitleFound)
+                    }
                 }
             }
         }

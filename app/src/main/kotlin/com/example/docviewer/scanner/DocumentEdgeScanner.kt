@@ -39,6 +39,22 @@ data class DocumentQuad(
     val bottomRight: NormalizedPoint,
     val bottomLeft: NormalizedPoint,
 ) {
+    /**
+     * Verifies strict clockwise convexity in screen coordinates so Matrix.setPolyToPoly
+     * never produces an inverted / bowtie projective warp.
+     */
+    fun isStrictlyConvex(): Boolean {
+        val pts = arrayOf(topLeft, topRight, bottomRight, bottomLeft)
+        for (i in 0 until 4) {
+            val a = pts[i]
+            val b = pts[(i + 1) % 4]
+            val c = pts[(i + 2) % 4]
+            val cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
+            if (cross <= 0.0005f) return false
+        }
+        return true
+    }
+
     companion object {
         fun defaultInset(margin: Float = 0.07f): DocumentQuad = DocumentQuad(
             topLeft = NormalizedPoint(margin, margin),
@@ -48,6 +64,11 @@ data class DocumentQuad(
         )
     }
 }
+
+internal data class ExifTransform(
+    val rotationDegrees: Int = 0,
+    val flipHorizontal: Boolean = false,
+)
 
 /**
  * 100% offline document & ID-card scanner engine:
@@ -60,46 +81,54 @@ data class DocumentQuad(
 object DocumentEdgeScanner {
 
     /**
-     * Loads a bitmap from a content URI safely downsampled to maxDim, applying JPEG EXIF rotation.
+     * Loads a bitmap from a content URI via streaming decode (no full-file ByteArray spike),
+     * downsampled to maxDim, and applies full JPEG EXIF rotation + mirror transforms.
      */
     fun loadOrientedBitmap(context: Context, uri: Uri, maxDim: Int = 2000): Bitmap? {
-        val rawBytes = context.contentResolver.openInputStream(uri)?.use { input ->
-            val baos = ByteArrayOutputStream()
-            val buf = ByteArray(16384)
-            var total = 0L
-            while (true) {
-                val read = input.read(buf)
-                if (read <= 0) break
-                total += read
-                if (total > 30L * 1024L * 1024L) break
-                baos.write(buf, 0, read)
+        // 1. Read only the initial 64 KB header to inspect JPEG EXIF orientation
+        val exifTransform = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val header = ByteArray(65536)
+                var offset = 0
+                while (offset < header.size) {
+                    val read = input.read(header, offset, header.size - offset)
+                    if (read <= 0) break
+                    offset += read
+                }
+                if (offset > 0) readJpegExifTransform(header.copyOf(offset)) else ExifTransform()
             }
-            baos.toByteArray()
-        } ?: return null
-        if (rawBytes.isEmpty()) return null
+        }.getOrNull() ?: ExifTransform()
 
+        // 2. Probe image bounds without allocating pixel memory
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, bounds)
+        } ?: return null
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         var sample = 1
         while ((bounds.outWidth / sample) > maxDim || (bounds.outHeight / sample) > maxDim) {
             sample *= 2
         }
-        val decoded = BitmapFactory.decodeByteArray(
-            rawBytes,
-            0,
-            rawBytes.size,
-            BitmapFactory.Options().apply { inSampleSize = sample },
-        ) ?: return null
 
-        val rotationDeg = readJpegExifRotationDegrees(rawBytes)
-        if (rotationDeg == 0) return decoded
+        // 3. Stream-decode downsampled bitmap directly
+        val decoded = context.contentResolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return null
 
-        val matrix = Matrix().apply { postRotate(rotationDeg.toFloat()) }
-        val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-        if (rotated != decoded) decoded.recycle()
-        return rotated
+        if (exifTransform.rotationDegrees == 0 && !exifTransform.flipHorizontal) return decoded
+
+        val matrix = Matrix().apply {
+            if (exifTransform.flipHorizontal) postScale(-1f, 1f)
+            if (exifTransform.rotationDegrees != 0) postRotate(exifTransform.rotationDegrees.toFloat())
+        }
+        return try {
+            val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            if (transformed != decoded) decoded.recycle()
+            transformed
+        } catch (_: Throwable) {
+            decoded
+        }
     }
 
     /**
@@ -124,26 +153,43 @@ object DocumentEdgeScanner {
         small.getPixels(pixels, 0, w, 0, 0, w, h)
         if (small !== bitmap) small.recycle()
 
-        // 1. Grayscale + Gaussian 3x3 blur to suppress keyboard/wood texture noise
-        val rawGray = IntArray(w * h) { i ->
-            val c = pixels[i]
-            (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
-        }
+        // 1. Gaussian 3x3 blur on R, G, B channels to suppress keyboard/wood texture noise in BOTH luma & chroma
+        val rawR = IntArray(w * h) { Color.red(pixels[it]) }
+        val rawG = IntArray(w * h) { Color.green(pixels[it]) }
+        val rawB = IntArray(w * h) { Color.blue(pixels[it]) }
+        val blurR = IntArray(w * h)
+        val blurG = IntArray(w * h)
+        val blurB = IntArray(w * h)
         val gray = IntArray(w * h)
         for (y in 1 until h - 1) {
             val r0 = (y - 1) * w
             val r1 = y * w
             val r2 = (y + 1) * w
             for (x in 1 until w - 1) {
-                gray[r1 + x] = (
-                    rawGray[r0 + x - 1] + 2 * rawGray[r0 + x] + rawGray[r0 + x + 1] +
-                        2 * rawGray[r1 + x - 1] + 4 * rawGray[r1 + x] + 2 * rawGray[r1 + x + 1] +
-                        rawGray[r2 + x - 1] + 2 * rawGray[r2 + x] + rawGray[r2 + x + 1]
+                val idx = r1 + x
+                val rr = (
+                    rawR[r0 + x - 1] + 2 * rawR[r0 + x] + rawR[r0 + x + 1] +
+                        2 * rawR[r1 + x - 1] + 4 * rawR[r1 + x] + 2 * rawR[r1 + x + 1] +
+                        rawR[r2 + x - 1] + 2 * rawR[r2 + x] + rawR[r2 + x + 1]
                     ) shr 4
+                val gg = (
+                    rawG[r0 + x - 1] + 2 * rawG[r0 + x] + rawG[r0 + x + 1] +
+                        2 * rawG[r1 + x - 1] + 4 * rawG[r1 + x] + 2 * rawG[r1 + x + 1] +
+                        rawG[r2 + x - 1] + 2 * rawG[r2 + x] + rawG[r2 + x + 1]
+                    ) shr 4
+                val bb = (
+                    rawB[r0 + x - 1] + 2 * rawB[r0 + x] + rawB[r0 + x + 1] +
+                        2 * rawB[r1 + x - 1] + 4 * rawB[r1 + x] + 2 * rawB[r1 + x + 1] +
+                        rawB[r2 + x - 1] + 2 * rawB[r2 + x] + rawB[r2 + x + 1]
+                    ) shr 4
+                blurR[idx] = rr
+                blurG[idx] = gg
+                blurB[idx] = bb
+                gray[idx] = (rr * 299 + gg * 587 + bb * 114) / 1000
             }
         }
 
-        // 2. Color-channel Sobel (max of R, G, B, Gray gradients) so colored book/ID edges pop even against dark desks
+        // 2. Color-channel Sobel (max of blurred Gray & blurred RGB chroma gradients)
         val gxAbs = IntArray(w * h)
         val gyAbs = IntArray(w * h)
         for (y in 1 until h - 1) {
@@ -161,13 +207,12 @@ object DocumentEdgeScanner {
                     -gray[r0 + x - 1] - 2 * gray[r0 + x] - gray[r0 + x + 1] +
                         gray[r2 + x - 1] + 2 * gray[r2 + x] + gray[r2 + x + 1]
                 )
-                // Also include chroma step for colored covers/cards against neutral backgrounds
-                val cL = pixels[r1 + x - 1]
-                val cR = pixels[r1 + x + 1]
-                val cT = pixels[r0 + x]
-                val cB = pixels[r2 + x]
-                val chromaX = abs(Color.red(cR) - Color.red(cL)) + abs(Color.green(cR) - Color.green(cL)) + abs(Color.blue(cR) - Color.blue(cL))
-                val chromaY = abs(Color.red(cB) - Color.red(cT)) + abs(Color.green(cB) - Color.green(cT)) + abs(Color.blue(cB) - Color.blue(cT))
+                val chromaX = abs(blurR[r1 + x + 1] - blurR[r1 + x - 1]) +
+                    abs(blurG[r1 + x + 1] - blurG[r1 + x - 1]) +
+                    abs(blurB[r1 + x + 1] - blurB[r1 + x - 1])
+                val chromaY = abs(blurR[r2 + x] - blurR[r0 + x]) +
+                    abs(blurG[r2 + x] - blurG[r0 + x]) +
+                    abs(blurB[r2 + x] - blurB[r0 + x])
 
                 gxAbs[idx] = max(gxG, chromaX)
                 gyAbs[idx] = max(gyG, chromaY)
@@ -206,8 +251,8 @@ object DocumentEdgeScanner {
             var bestM = 0f
             var bestB = (yStart + yEnd) / 2f
 
-            // Sample slopes from -0.22 to +0.22 in 0.02 steps
-            for (sIdx in -11..11) {
+            // Sample slopes from -0.38 to +0.38 (~±21 deg) in 0.02 steps
+            for (sIdx in -19..19) {
                 val m = sIdx * 0.02f
                 val midX = (x0 + x1) * 0.5f
                 for (yc in yStart..yEnd step 2) {
@@ -250,7 +295,8 @@ object DocumentEdgeScanner {
             var bestM = 0f
             var bestB = (xStart + xEnd) / 2f
 
-            for (sIdx in -11..11) {
+            // Sample slopes from -0.38 to +0.38 (~±21 deg) in 0.02 steps
+            for (sIdx in -19..19) {
                 val m = sIdx * 0.02f
                 val midY = (y0 + y1) * 0.5f
                 for (xc in xStart..xEnd step 2) {
@@ -280,16 +326,16 @@ object DocumentEdgeScanner {
             return if (bestScore > 0f) bestM to bestB else null
         }
 
-        val topLine = findBestHorizontalLine(0.03f, 0.44f, 0.18f, 0.82f) ?: return null
-        val bottomLine = findBestHorizontalLine(0.56f, 0.97f, 0.18f, 0.82f) ?: return null
+        val topLine = findBestHorizontalLine(0.02f, 0.46f, 0.16f, 0.84f) ?: return null
+        val bottomLine = findBestHorizontalLine(0.54f, 0.98f, 0.16f, 0.84f) ?: return null
 
         val topMidY = (topLine.first * (w * 0.5f) + topLine.second) / h
         val botMidY = (bottomLine.first * (w * 0.5f) + bottomLine.second) / h
-        val yBandTop = (topMidY + 0.04f).coerceIn(0.08f, 0.45f)
-        val yBandBot = (botMidY - 0.04f).coerceIn(yBandTop + 0.15f, 0.92f)
+        val yBandTop = (topMidY + 0.03f).coerceIn(0.06f, 0.46f)
+        val yBandBot = (botMidY - 0.03f).coerceIn(yBandTop + 0.14f, 0.94f)
 
-        val leftLine = findBestVerticalLine(0.03f, 0.44f, yBandTop, yBandBot) ?: return null
-        val rightLine = findBestVerticalLine(0.56f, 0.97f, yBandTop, yBandBot) ?: return null
+        val leftLine = findBestVerticalLine(0.02f, 0.46f, yBandTop, yBandBot) ?: return null
+        val rightLine = findBestVerticalLine(0.54f, 0.98f, yBandTop, yBandBot) ?: return null
 
         // Intersect horizontal (y = mh*x + bh) with vertical (x = mv*y + bv)
         fun intersect(hLine: Pair<Float, Float>, vLine: Pair<Float, Float>): NormalizedPoint? {
@@ -310,37 +356,43 @@ object DocumentEdgeScanner {
     }
 
     private fun detectQuadByBorderContrast(w: Int, h: Int, pixels: IntArray): DocumentQuad? {
+        // Sample 4 separate border-strip prototypes (Top, Bottom, Left, Right) so split backgrounds
+        // (e.g., black laptop keyboard + brown wooden desk) are both recognized as background.
         val borderX = max(2, (w * 0.05f).toInt())
         val borderY = max(2, (h * 0.05f).toInt())
-        var sumR = 0L
-        var sumG = 0L
-        var sumB = 0L
-        var borderCount = 0
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                if (x < borderX || x >= w - borderX || y < borderY || y >= h - borderY) {
-                    val c = pixels[y * w + x]
-                    sumR += Color.red(c)
-                    sumG += Color.green(c)
-                    sumB += Color.blue(c)
-                    borderCount++
+        fun avgStrip(xRange: IntRange, yRange: IntRange): IntArray {
+            var r = 0L; var g = 0L; var b = 0L; var c = 0
+            for (y in yRange) {
+                for (x in xRange) {
+                    val px = pixels[y * w + x]
+                    r += Color.red(px); g += Color.green(px); b += Color.blue(px); c++
                 }
             }
+            return if (c == 0) intArrayOf(0, 0, 0) else intArrayOf((r / c).toInt(), (g / c).toInt(), (b / c).toInt())
         }
-        if (borderCount == 0) return null
-        val bgR = (sumR / borderCount).toInt()
-        val bgG = (sumG / borderCount).toInt()
-        val bgB = (sumB / borderCount).toInt()
+        val prototypes = arrayOf(
+            avgStrip(0 until w, 0 until borderY),
+            avgStrip(0 until w, (h - borderY) until h),
+            avgStrip(0 until borderX, 0 until h),
+            avgStrip((w - borderX) until w, 0 until h),
+        )
 
         val dists = IntArray(w * h)
         var maxDist = 0
         var sumDist = 0L
         for (i in pixels.indices) {
             val c = pixels[i]
-            val d = abs(Color.red(c) - bgR) + abs(Color.green(c) - bgG) + abs(Color.blue(c) - bgB)
-            dists[i] = d
-            if (d > maxDist) maxDist = d
-            sumDist += d
+            val pr = Color.red(c)
+            val pg = Color.green(c)
+            val pb = Color.blue(c)
+            var minD = Int.MAX_VALUE
+            for (proto in prototypes) {
+                val d = abs(pr - proto[0]) + abs(pg - proto[1]) + abs(pb - proto[2])
+                if (d < minD) minD = d
+            }
+            dists[i] = minD
+            if (minD > maxDist) maxDist = minD
+            sumDist += minD
         }
         if (maxDist < 55) return null
         val threshold = max(55, (((sumDist / pixels.size) * 1.15f).toInt()).coerceAtMost(210))
@@ -401,7 +453,8 @@ object DocumentEdgeScanner {
     }
 
     internal fun isReasonableQuad(q: DocumentQuad): Boolean {
-        // Basic sanity: top edge above bottom edge, left edge left of right edge, area >= 8%
+        // Require strict convexity + non-degenerate sides + area >= 8%
+        if (!q.isStrictlyConvex()) return false
         if (q.topLeft.x >= q.topRight.x - 0.12f) return false
         if (q.bottomLeft.x >= q.bottomRight.x - 0.12f) return false
         if (q.topLeft.y >= q.bottomLeft.y - 0.12f) return false
@@ -529,16 +582,28 @@ object DocumentEdgeScanner {
         canvas.drawText(heading, sheetW / 2f, 88f, titlePaint)
 
         fun drawCard(card: Bitmap, label: String, topY: Float, maxH: Float) {
-            canvas.drawText(label, sheetW / 2f, topY, labelPaint)
-            val cardTop = topY + 24f
-            val maxW = sheetW - 180f
-            val scale = min(maxW / card.width.coerceAtLeast(1), maxH / card.height.coerceAtLeast(1))
-            val drawW = card.width * scale
-            val drawH = card.height * scale
-            val left = (sheetW - drawW) / 2f
-            val dst = RectF(left, cardTop, left + drawW, cardTop + drawH)
-            canvas.drawBitmap(card, null, dst, bmpPaint)
-            canvas.drawRect(dst, borderPaint)
+            // Auto-rotate portrait-captured ID cards to landscape so they fill the A4 sheet cleanly
+            var rotatedTemp: Bitmap? = null
+            val displayCard = if (card.height > card.width) {
+                val m = Matrix().apply { postRotate(90f) }
+                Bitmap.createBitmap(card, 0, 0, card.width, card.height, m, true).also { rotatedTemp = it }
+            } else {
+                card
+            }
+            try {
+                canvas.drawText(label, sheetW / 2f, topY, labelPaint)
+                val cardTop = topY + 24f
+                val maxW = sheetW - 180f
+                val scale = min(maxW / displayCard.width.coerceAtLeast(1), maxH / displayCard.height.coerceAtLeast(1))
+                val drawW = displayCard.width * scale
+                val drawH = displayCard.height * scale
+                val left = (sheetW - drawW) / 2f
+                val dst = RectF(left, cardTop, left + drawW, cardTop + drawH)
+                canvas.drawBitmap(displayCard, null, dst, bmpPaint)
+                canvas.drawRect(dst, borderPaint)
+            } finally {
+                rotatedTemp?.recycle()
+            }
         }
 
         drawCard(front, "FRONT SIDE", 165f, 650f)
@@ -594,10 +659,14 @@ object DocumentEdgeScanner {
 
     /**
      * Minimal zero-dependency JPEG EXIF Orientation reader (TAG_ORIENTATION = 0x0112).
+     * Uses unsigned Long offset math and strict bounds checks to prevent signed-Int OOB crashes.
      */
-    internal fun readJpegExifRotationDegrees(jpeg: ByteArray): Int {
+    internal fun readJpegExifRotationDegrees(jpeg: ByteArray): Int =
+        readJpegExifTransform(jpeg).rotationDegrees
+
+    internal fun readJpegExifTransform(jpeg: ByteArray): ExifTransform {
         if (jpeg.size < 12 || (jpeg[0].toInt() and 0xFF) != 0xFF || (jpeg[1].toInt() and 0xFF) != 0xD8) {
-            return 0
+            return ExifTransform()
         }
         var offset = 2
         while (offset + 4 < jpeg.size) {
@@ -610,24 +679,25 @@ object DocumentEdgeScanner {
             if (segLen < 2 || offset + segLen > jpeg.size) break
             if (marker == 0xE1 && segLen >= 16) {
                 val tiffStart = offset + 8 // skip length(2) + "Exif\0\0"(6)
-                if (jpeg[offset + 2] == 'E'.code.toByte() &&
+                if (tiffStart + 8 <= jpeg.size &&
+                    jpeg[offset + 2] == 'E'.code.toByte() &&
                     jpeg[offset + 3] == 'x'.code.toByte() &&
                     jpeg[offset + 4] == 'i'.code.toByte() &&
                     jpeg[offset + 5] == 'f'.code.toByte()
                 ) {
                     val littleEndian = jpeg[tiffStart] == 'I'.code.toByte() && jpeg[tiffStart + 1] == 'I'.code.toByte()
                     fun readU16(pos: Int): Int {
-                        if (pos + 2 > jpeg.size) return 0
+                        if (pos < 0 || pos + 2 > jpeg.size) return 0
                         val b0 = jpeg[pos].toInt() and 0xFF
                         val b1 = jpeg[pos + 1].toInt() and 0xFF
                         return if (littleEndian) (b0 or (b1 shl 8)) else ((b0 shl 8) or b1)
                     }
-                    fun readU32(pos: Int): Int {
-                        if (pos + 4 > jpeg.size) return 0
-                        val b0 = jpeg[pos].toInt() and 0xFF
-                        val b1 = jpeg[pos + 1].toInt() and 0xFF
-                        val b2 = jpeg[pos + 2].toInt() and 0xFF
-                        val b3 = jpeg[pos + 3].toInt() and 0xFF
+                    fun readU32(pos: Int): Long {
+                        if (pos < 0 || pos + 4 > jpeg.size) return -1L
+                        val b0 = (jpeg[pos].toInt() and 0xFF).toLong()
+                        val b1 = (jpeg[pos + 1].toInt() and 0xFF).toLong()
+                        val b2 = (jpeg[pos + 2].toInt() and 0xFF).toLong()
+                        val b3 = (jpeg[pos + 3].toInt() and 0xFF).toLong()
                         return if (littleEndian) {
                             b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
                         } else {
@@ -635,20 +705,26 @@ object DocumentEdgeScanner {
                         }
                     }
                     val ifdOffset = readU32(tiffStart + 4)
-                    val ifdStart = tiffStart + ifdOffset
-                    if (ifdStart + 2 <= jpeg.size) {
-                        val entries = readU16(ifdStart)
+                    val ifdStartLong = tiffStart.toLong() + ifdOffset
+                    if (ifdOffset >= 8L && ifdStartLong in tiffStart.toLong()..(jpeg.size - 2L)) {
+                        val ifdStart = ifdStartLong.toInt()
+                        val entries = readU16(ifdStart).coerceAtMost(256)
                         for (e in 0 until entries) {
-                            val entryPos = ifdStart + 2 + e * 12
-                            if (entryPos + 12 > jpeg.size) break
+                            val entryPosLong = ifdStart.toLong() + 2L + e.toLong() * 12L
+                            if (entryPosLong < 0L || entryPosLong + 12L > jpeg.size.toLong()) break
+                            val entryPos = entryPosLong.toInt()
                             val tag = readU16(entryPos)
                             if (tag == 0x0112) {
                                 val orient = readU16(entryPos + 8)
                                 return when (orient) {
-                                    3 -> 180
-                                    6 -> 90
-                                    8 -> 270
-                                    else -> 0
+                                    2 -> ExifTransform(rotationDegrees = 0, flipHorizontal = true)
+                                    3 -> ExifTransform(rotationDegrees = 180, flipHorizontal = false)
+                                    4 -> ExifTransform(rotationDegrees = 180, flipHorizontal = true)
+                                    5 -> ExifTransform(rotationDegrees = 90, flipHorizontal = true)
+                                    6 -> ExifTransform(rotationDegrees = 90, flipHorizontal = false)
+                                    7 -> ExifTransform(rotationDegrees = 270, flipHorizontal = true)
+                                    8 -> ExifTransform(rotationDegrees = 270, flipHorizontal = false)
+                                    else -> ExifTransform()
                                 }
                             }
                         }
@@ -657,6 +733,6 @@ object DocumentEdgeScanner {
             }
             offset += segLen
         }
-        return 0
+        return ExifTransform()
     }
 }

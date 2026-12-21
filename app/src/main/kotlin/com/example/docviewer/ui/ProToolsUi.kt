@@ -143,7 +143,7 @@ fun ProToolsBottomSheet(
                 Surface(
                     color = if (isPro) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.clickable { if (!isPro) onOpenPaywall() },
+                    modifier = Modifier.clickable(enabled = !isPro) { onOpenPaywall() },
                 ) {
                     Text(
                         text = if (isPro) "PRO ACTIVE" else "PRO",
@@ -328,6 +328,7 @@ fun ProToolsBottomSheet(
 fun PdfSplitRangeDialog(
     pageCount: Int,
     currentPage: Int,
+    isShareFlow: Boolean = false,
     onConfirmRange: (startPage: Int, endPage: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -343,7 +344,11 @@ fun PdfSplitRangeDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Choose a page range (1–$pageCount) to save as a new standalone PDF.",
+                    text = if (isShareFlow) {
+                        "Choose a page range (1–$pageCount) to share as a standalone PDF."
+                    } else {
+                        "Choose a page range (1–$pageCount) to save as a new standalone PDF."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -352,6 +357,7 @@ fun PdfSplitRangeDialog(
                         onValueChange = { startStr = it.filter { c -> c.isDigit() } },
                         label = { Text("From Page") },
                         singleLine = true,
+                        isError = !valid,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                     )
@@ -360,8 +366,16 @@ fun PdfSplitRangeDialog(
                         onValueChange = { endStr = it.filter { c -> c.isDigit() } },
                         label = { Text("To Page") },
                         singleLine = true,
+                        isError = !valid,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
+                    )
+                }
+                if (!valid) {
+                    Text(
+                        text = "Enter valid page numbers between 1 and $pageCount (From ≤ To).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
                 }
             }
@@ -376,7 +390,7 @@ fun PdfSplitRangeDialog(
                     onDismiss()
                 },
             ) {
-                Text("Choose Save Location")
+                Text(if (isShareFlow) "Share PDF" else "Choose Save Location")
             }
         },
         dismissButton = {

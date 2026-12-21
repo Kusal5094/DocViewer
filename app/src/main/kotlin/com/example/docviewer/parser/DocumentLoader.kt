@@ -10,13 +10,86 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 
 object DocumentLoader {
+    const val MAX_PDF_BYTES = 150L * 1024L * 1024L // 150 MB cap for PDF copies
+
+    /**
+     * Rejects URIs targeting DocViewer's own private storage or FileProvider so
+     * external intents cannot trick DocViewer into reading or re-sharing private caches.
+     */
+    fun isSafeExternalUri(context: Context, uri: Uri): Boolean {
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "content" && scheme != "file") return false
+        val ownAuthority = "${context.packageName}.fileprovider"
+        if (scheme == "content" && uri.authority.equals(ownAuthority, ignoreCase = true)) {
+            return false
+        }
+        if (scheme == "file") {
+            val rawPath = uri.path ?: return false
+            val canonical = runCatching { File(rawPath).canonicalPath }.getOrNull() ?: return false
+            val blockedRoots = buildList {
+                runCatching { context.dataDir.canonicalPath }.getOrNull()?.let { add(it) }
+                runCatching { context.filesDir.canonicalPath }.getOrNull()?.let { add(it) }
+                runCatching { context.cacheDir.canonicalPath }.getOrNull()?.let { add(it) }
+                add("/data/data/${context.packageName}")
+            }
+            if (blockedRoots.any { root -> canonical == root || canonical.startsWith("$root/") || canonical.startsWith("$root\\") }) {
+                return false
+            }
+            if (canonical.contains("/data/user/") && canonical.contains("/${context.packageName}")) {
+                return false
+            }
+        }
+        return true
+    }
+
+    fun copyStreamWithCap(input: InputStream, output: OutputStream, maxBytes: Long = MAX_PDF_BYTES): Long {
+        val buffer = ByteArray(16384)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalArgumentException(
+                    "This PDF file exceeds the ${maxBytes / (1024L * 1024L)} MB safety limit for mobile viewing."
+                )
+            }
+            output.write(buffer, 0, read)
+        }
+        return total
+    }
+
+    fun cleanupStaleCaches(context: Context) {
+        val now = System.currentTimeMillis()
+        val cacheDirs = listOf(
+            File(context.cacheDir, "pdf_preview") to 30 * 60 * 1000L,
+            File(context.cacheDir, "shared_exports") to 15 * 60 * 1000L,
+            File(context.cacheDir, "scanner_captures") to 10 * 60 * 1000L,
+            File(context.cacheDir, "scanner_session") to 60 * 60 * 1000L,
+            File(context.cacheDir, "pdf_merge_tmp") to 15 * 60 * 1000L,
+        )
+        for ((dir, maxAgeMs) in cacheDirs) {
+            if (!dir.exists()) continue
+            dir.listFiles()?.forEach { f ->
+                if (now - f.lastModified() > maxAgeMs) {
+                    runCatching { f.deleteRecursively() }
+                }
+            }
+        }
+    }
+
     suspend fun load(
         context: Context,
         uri: Uri,
         type: DocumentType,
     ): DocumentContent = withContext(Dispatchers.IO) {
+        if (!isSafeExternalUri(context, uri)) {
+            throw SecurityException("Access to internal application storage is not permitted.")
+        }
         val effectiveType = if (type == DocumentType.UNKNOWN) {
             sniffDocumentType(context, uri)
         } else {
@@ -48,15 +121,26 @@ object DocumentLoader {
             return DocumentType.XLS
         }
         if (read >= 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()) {
-            val entries = runCatching {
-                openStream(context, uri).use { OoxmlUtils.readZipEntries(it) }
-            }.getOrNull() ?: return DocumentType.UNKNOWN
-            return when {
-                entries.keys.any { it.startsWith("word/", ignoreCase = true) } -> DocumentType.DOCX
-                entries.keys.any { it.startsWith("xl/", ignoreCase = true) } -> DocumentType.XLSX
-                entries.keys.any { it.startsWith("ppt/", ignoreCase = true) } -> DocumentType.PPTX
-                else -> DocumentType.UNKNOWN
-            }
+            // Inspect ZIP entry names only (avoid decompressing the entire archive twice!)
+            return runCatching {
+                openStream(context, uri).use { stream ->
+                    java.util.zip.ZipInputStream(stream).use { zis ->
+                        var count = 0
+                        while (count < 2_000) {
+                            val entry = zis.nextEntry ?: break
+                            count++
+                            val name = OoxmlUtils.normalizePath(entry.name)
+                            when {
+                                name.startsWith("word/", ignoreCase = true) -> return@use DocumentType.DOCX
+                                name.startsWith("xl/", ignoreCase = true) -> return@use DocumentType.XLSX
+                                name.startsWith("ppt/", ignoreCase = true) -> return@use DocumentType.PPTX
+                            }
+                            zis.closeEntry()
+                        }
+                        DocumentType.UNKNOWN
+                    }
+                }
+            }.getOrDefault(DocumentType.UNKNOWN)
         }
         return DocumentType.UNKNOWN
     }
@@ -70,10 +154,15 @@ object DocumentLoader {
         }
 
         val tempFile = File.createTempFile("doc_", ".pdf", pdfCacheDir)
-        openStream(context, uri).use { input ->
-            FileOutputStream(tempFile).use { output ->
-                input.copyTo(output)
+        try {
+            openStream(context, uri).use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    copyStreamWithCap(input, output, MAX_PDF_BYTES)
+                }
             }
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            throw t
         }
 
         val pageCount = try {

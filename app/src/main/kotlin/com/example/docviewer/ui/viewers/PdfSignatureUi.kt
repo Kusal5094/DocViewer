@@ -4,7 +4,6 @@ import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,8 +17,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -46,6 +48,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -71,9 +76,9 @@ fun PdfSignatureDialog(
 
     val inkColors = remember {
         listOf(
-            Color(0xFF111827) to AndroidColor.rgb(17, 24, 39),
-            Color(0xFF1D4ED8) to AndroidColor.rgb(29, 78, 216),
-            Color(0xFFDC2626) to AndroidColor.rgb(220, 38, 38),
+            Triple(Color(0xFF111827), AndroidColor.rgb(17, 24, 39), "Black ink"),
+            Triple(Color(0xFF1D4ED8), AndroidColor.rgb(29, 78, 216), "Blue ink"),
+            Triple(Color(0xFFDC2626), AndroidColor.rgb(220, 38, 38), "Red ink"),
         )
     }
 
@@ -107,7 +112,10 @@ fun PdfSignatureDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -166,11 +174,12 @@ fun PdfSignatureDialog(
                     }
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val drawColor = inkColors[selectedColorIdx].first
-                        val strokeStyle = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val strokePx = 2.5.dp.toPx()
+                        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                         val drawList = if (activeStroke.isNotEmpty()) strokes + listOf(activeStroke) else strokes
                         for (pts in drawList) {
                             if (pts.size == 1) {
-                                drawCircle(color = drawColor, radius = 2.5f, center = pts[0])
+                                drawCircle(color = drawColor, radius = strokePx * 0.5f, center = pts[0])
                             } else if (pts.size > 1) {
                                 val p = Path().apply {
                                     moveTo(pts[0].x, pts[0].y)
@@ -190,22 +199,34 @@ fun PdfSignatureDialog(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text("Ink:", style = MaterialTheme.typography.labelMedium)
-                        inkColors.forEachIndexed { idx, (composeColor, _) ->
+                        Text("Ink:", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(end = 4.dp))
+                        inkColors.forEachIndexed { idx, (composeColor, _, colorLabel) ->
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(26.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(composeColor)
-                                    .border(
-                                        width = if (selectedColorIdx == idx) 2.5.dp else 1.dp,
-                                        color = if (selectedColorIdx == idx) MaterialTheme.colorScheme.primary else Color.LightGray,
-                                        shape = CircleShape,
-                                    )
-                                    .clickable { selectedColorIdx = idx },
-                            )
+                                    .semantics { contentDescription = colorLabel }
+                                    .selectable(
+                                        selected = selectedColorIdx == idx,
+                                        role = Role.RadioButton,
+                                        onClick = { selectedColorIdx = idx },
+                                    ),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(composeColor)
+                                        .border(
+                                            width = if (selectedColorIdx == idx) 2.5.dp else 1.dp,
+                                            color = if (selectedColorIdx == idx) MaterialTheme.colorScheme.primary else Color.LightGray,
+                                            shape = CircleShape,
+                                        ),
+                                )
+                            }
                         }
                     }
                     TextButton(
