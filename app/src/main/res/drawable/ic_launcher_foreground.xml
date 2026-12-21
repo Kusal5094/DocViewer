@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft drop shadow under document page -->
+    <path
+        android:fillColor="#26000000"
+        android:pathData="M36,30 L62,30 L76,44 L76,80 C76,82.2 74.2,84 72,84 L36,84 C33.8,84 32,82.2 32,80 L32,34 C32,31.8 33.8,30 36,30 Z" />
+
+    <!-- Main white document sheet with folded top-right corner -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,27 L61,27 L75,41 L75,77 C75,79.2 73.2,81 71,81 L36,81 C33.8,81 32,79.2 32,77 L32,31 C32,28.8 33.8,27 36,27 Z" />
+
+    <!-- Folded dog-ear corner shadow -->
+    <path
+        android:fillColor="#1A1E3A8A"
+        android:pathData="M61,41 L75,41 L75,45 L61,41 Z" />
+
+    <!-- Folded dog-ear corner flap -->
+    <path
+        android:fillColor="#BFDBFE"
+        android:pathData="M61,27 L75,41 L64,41 C62.3,41 61,39.7 61,38 Z" />
+
+    <!-- Format bar 1: PDF Red -->
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M41.5,43 L54.5,43 C55.9,43 57,44.1 57,45.5 C57,46.9 55.9,48 54.5,48 L41.5,48 C40.1,48 39,46.9 39,45.5 C39,44.1 40.1,43 41.5,43 Z" />
+
+    <!-- Format bar 2: Word Blue -->
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M41.5,52 L65.5,52 C66.9,52 68,53.1 68,54.5 C68,55.9 66.9,57 65.5,57 L41.5,57 C40.1,57 39,55.9 39,54.5 C39,53.1 40.1,52 41.5,52 Z" />
+
+    <!-- Format bar 3: Excel Green -->
+    <path
+        android:fillColor="#16A34A"
+        android:pathData="M41.5,61 L65.5,61 C66.9,61 68,62.1 68,63.5 C68,64.9 66.9,66 65.5,66 L41.5,66 C40.1,66 39,64.9 39,63.5 C39,62.1 40.1,61 41.5,61 Z" />
+
+    <!-- Format bar 4: PowerPoint Orange -->
+    <path
+        android:fillColor="#EA580C"
+        android:pathData="M41.5,70 L59.5,70 C60.9,70 62,71.1 62,72.5 C62,73.9 60.9,75 59.5,75 L41.5,75 C40.1,75 39,73.9 39,72.5 C39,71.1 40.1,70 41.5,70 Z" />
+</vector>

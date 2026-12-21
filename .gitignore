@@ -1,0 +1,44 @@
+# Built application files
+*.apk
+*.ap_
+*.aab
+!releases/*.apk
+
+# Files for the ART/Dalvik VM
+*.dex
+
+# Java / Kotlin class files
+*.class
+
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+build/
+/build/
+app/build/
+
+# Local configuration, private billing/licensing module, admin tools & signing secrets
+local.properties
+keystore.properties
+pro_release.properties
+pro_release.properties.example
+tools/
+app/src/privatePro/
+app/src/privateProTest/
+
+# Signing keys
+*.jks
+*.keystore
+
+# IDE files
+*.iml
+.idea/
+.vscode/
+.navigation/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# OS files
+.DS_Store
+Thumbs.db
