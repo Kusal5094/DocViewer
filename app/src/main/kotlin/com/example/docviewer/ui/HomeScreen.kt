@@ -3,6 +3,7 @@ package com.example.docviewer.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +60,8 @@ import java.util.Date
 import java.util.Locale
 
 private val StarGold = Color(0xFFF59E0B)
+private val StarGoldLightText = Color(0xFF92400E)
+private val StarGoldDarkText = Color(0xFFFBBF24)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +88,7 @@ fun HomeScreen(
     var showCreateDocDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     val strings = AppStrings.of(appLanguage, BuildConfig.PAYMENT_AMOUNT)
+    val goldLabelColor = if (isSystemInDarkTheme()) StarGoldDarkText else StarGoldLightText
 
     val matchingFiles = recentFiles.filter { item ->
         val matchesType = selectedFilter == null || item.type == selectedFilter
@@ -109,9 +113,11 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "PDF • Word • Excel (.xlsx/.xls) • PowerPoint",
+                            text = "PDF • Word • Excel • PPTX",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
@@ -155,14 +161,14 @@ fun HomeScreen(
                             Icon(
                                 imageVector = AppIcons.Crown,
                                 contentDescription = if (isPro) "DocViewer Pro active" else strings.premium,
-                                tint = StarGold,
+                                tint = goldLabelColor,
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
                                 text = if (isPro) strings.proBadge else strings.premium,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = StarGold,
+                                color = goldLabelColor,
                             )
                         }
                     }
@@ -195,8 +201,10 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            item {
-                OpenDocumentHeroCard(onPickFile = onPickFile)
+            if (recentFiles.isEmpty()) {
+                item {
+                    OpenDocumentHeroCard(strings = strings, onPickFile = onPickFile)
+                }
             }
 
             // Quick Pro Tools 2x2 grid: Scan Doc/ID, Images -> PDF, Merge PDFs, + New Blank Document
@@ -313,7 +321,7 @@ fun HomeScreen(
                         OutlinedTextField(
                             value = recentSearch,
                             onValueChange = { recentSearch = it },
-                            placeholder = { Text("Search starred & recent files...") },
+                            placeholder = { Text(strings.searchRecentsHint) },
                             leadingIcon = { Icon(AppIcons.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (recentSearch.isNotEmpty()) {
@@ -633,11 +641,11 @@ private fun LanguagePickerDialog(
 }
 
 @Composable
-private fun OpenDocumentHeroCard(onPickFile: () -> Unit) {
+private fun OpenDocumentHeroCard(strings: LocalizedStrings, onPickFile: () -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -646,15 +654,15 @@ private fun OpenDocumentHeroCard(onPickFile: () -> Unit) {
             modifier = Modifier.padding(20.dp),
         ) {
             Text(
-                text = "Open any document",
+                text = strings.openAnyDoc,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Text(
-                text = "View PDF, DOCX, XLSX, XLS, and PPTX files right on your device — fast, clean, and completely offline.",
+                text = strings.openDocDesc,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f),
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(DocumentType.supportedTypes) { type ->
@@ -678,7 +686,7 @@ private fun OpenDocumentHeroCard(onPickFile: () -> Unit) {
             ) {
                 Icon(AppIcons.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Browse Device Storage")
+                Text(strings.browseStorage)
             }
         }
     }

@@ -471,28 +471,30 @@ fun ViewerScreen(
                                         },
                                     )
                                 }
-                                IconButton(onClick = { showBookmarksSheet = true }) {
-                                    Icon(
-                                        imageVector = if (isCurrentSpotBookmarked) AppIcons.Bookmark else AppIcons.BookmarkBorder,
-                                        contentDescription = "Bookmarks and star",
-                                        tint = if (isCurrentSpotBookmarked || loadedState.bookmarks.isNotEmpty()) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                    )
-                                }
-                                IconButton(onClick = { showDisplaySheet = true }) {
-                                    Icon(
-                                        imageVector = AppIcons.TextFormat,
-                                        contentDescription = "Zoom and reading settings",
-                                    )
-                                }
-                                IconButton(onClick = { fullscreen = true }) {
-                                    Icon(
-                                        imageVector = AppIcons.Fullscreen,
-                                        contentDescription = "Fullscreen reading mode",
-                                    )
+                                if (!isEditing) {
+                                    IconButton(onClick = { showBookmarksSheet = true }) {
+                                        Icon(
+                                            imageVector = if (isCurrentSpotBookmarked) AppIcons.Bookmark else AppIcons.BookmarkBorder,
+                                            contentDescription = "Bookmarks and star",
+                                            tint = if (isCurrentSpotBookmarked || loadedState.bookmarks.isNotEmpty()) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                    }
+                                    IconButton(onClick = { showDisplaySheet = true }) {
+                                        Icon(
+                                            imageVector = AppIcons.TextFormat,
+                                            contentDescription = "Zoom and reading settings",
+                                        )
+                                    }
+                                    IconButton(onClick = { fullscreen = true }) {
+                                        Icon(
+                                            imageVector = AppIcons.Fullscreen,
+                                            contentDescription = "Fullscreen reading mode",
+                                        )
+                                    }
                                 }
                             }
                         },

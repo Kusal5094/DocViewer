@@ -14,16 +14,18 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +51,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -265,7 +268,10 @@ fun DocumentScannerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Scaffold(
             topBar = {
@@ -294,10 +300,104 @@ fun DocumentScannerDialog(
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
                             )
                         }
                     },
+                    actions = {
+                        if (stage == ScannerStage.CROP && pendingRawBitmap != null) {
+                            Button(
+                                onClick = { confirmCrop() },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(end = 8.dp),
+                            ) {
+                                Text(
+                                    text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES && capturingIdSide == 0 && idBackBitmap == null) {
+                                        "Next: Back"
+                                    } else {
+                                        "Done"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    },
                 )
+            },
+            bottomBar = {
+                if (stage == ScannerStage.CROP && pendingRawBitmap != null) {
+                    val rawBmp = pendingRawBitmap!!
+                    Surface(
+                        tonalElevation = 4.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                            ) {
+                                for (filter in ScanEnhanceFilter.entries) {
+                                    FilterChip(
+                                        selected = selectedFilter == filter,
+                                        onClick = { selectedFilter = filter },
+                                        label = { Text(filter.label) },
+                                    )
+                                }
+                                TextButton(onClick = { detectedQuad = DocumentQuad.defaultInset(0.01f) }) {
+                                    Text("Full")
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            detectedQuad = withContext(Dispatchers.Default) {
+                                                DocumentEdgeScanner.detectDocumentQuad(rawBmp)
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Text("Auto")
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        pendingRawBitmap = null
+                                        stage = ScannerStage.CAPTURE
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Retake")
+                                }
+                                Button(
+                                    onClick = { confirmCrop() },
+                                    modifier = Modifier.weight(1.5f),
+                                ) {
+                                    Text(
+                                        text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES && capturingIdSide == 0 && idBackBitmap == null) {
+                                            "Crop Front → Back"
+                                        } else {
+                                            "Crop & Save"
+                                        },
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             },
         ) { innerPadding ->
             Box(
@@ -452,92 +552,41 @@ fun DocumentScannerDialog(
                         val rawBmp = pendingRawBitmap
                         if (rawBmp != null) {
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(14.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
                                 Text(
-                                    text = "Edges auto-detected! Drag any blue corner handle to fine-tune the crop.",
+                                    text = "Drag any blue corner handle smoothly to fine-tune the crop.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
 
-                                Box(
+                                BoxWithConstraints(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFF111827)),
+                                        .background(Color(0xFF0F172A)),
                                 ) {
+                                    val bmpRatio = (rawBmp.width.toFloat() / rawBmp.height.toFloat().coerceAtLeast(1f))
+                                        .coerceIn(0.35f, 2.8f)
+                                    val boxRatio = (maxWidth.value / maxHeight.value.coerceAtLeast(1f))
+                                    val fittedWidth = if (bmpRatio > boxRatio) maxWidth else maxHeight * bmpRatio
+                                    val fittedHeight = if (bmpRatio > boxRatio) maxWidth / bmpRatio else maxHeight
+
                                     InteractiveQuadCropCanvas(
                                         bitmap = rawBmp,
                                         quad = detectedQuad,
                                         onQuadChange = { detectedQuad = it },
+                                        modifier = Modifier
+                                            .width(fittedWidth)
+                                            .height(fittedHeight),
                                     )
-                                }
-
-                                // Filter chips
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                ) {
-                                    for (filter in ScanEnhanceFilter.entries) {
-                                        FilterChip(
-                                            selected = selectedFilter == filter,
-                                            onClick = { selectedFilter = filter },
-                                            label = { Text(filter.label) },
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = { detectedQuad = DocumentQuad.defaultInset(0.01f) },
-                                    ) {
-                                        Text("Full")
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            scope.launch {
-                                                detectedQuad = withContext(Dispatchers.Default) {
-                                                    DocumentEdgeScanner.detectDocumentQuad(rawBmp)
-                                                }
-                                            }
-                                        },
-                                    ) {
-                                        Text("Auto")
-                                    }
-                                }
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            pendingRawBitmap = null
-                                            stage = ScannerStage.CAPTURE
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text("Retake")
-                                    }
-                                    Button(
-                                        onClick = { confirmCrop() },
-                                        modifier = Modifier.weight(1.4f),
-                                    ) {
-                                        Text(
-                                            text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES && capturingIdSide == 0 && idBackBitmap == null) {
-                                                "Crop Front → Next: Back"
-                                            } else {
-                                                "Crop & Continue"
-                                            },
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -556,6 +605,7 @@ fun DocumentScannerDialog(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
+                                .navigationBarsPadding()
                                 .padding(16.dp),
                         ) {
                             if (previewBitmap != null) {
@@ -749,29 +799,32 @@ private fun InteractiveQuadCropCanvas(
     bitmap: Bitmap,
     quad: DocumentQuad,
     onQuadChange: (DocumentQuad) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var boxSize by remember { mutableStateOf(IntSize(1, 1)) }
     var activeCorner by remember { mutableIntStateOf(-1) } // 0=TL, 1=TR, 2=BR, 3=BL
-    val aspectRatio = (bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.35f, 2.8f)
+    val latestQuad by rememberUpdatedState(quad)
+    val latestOnQuadChange by rememberUpdatedState(onQuadChange)
+    val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
 
     Box(
-        modifier = Modifier
-            .aspectRatio(aspectRatio)
-            .fillMaxSize()
+        modifier = modifier
             .onSizeChanged { boxSize = it }
-            .pointerInput(quad) {
+            // Keyed on Unit (NOT quad!) so dragging never cancels/restarts mid-gesture -> 60fps butter smooth!
+            .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { start ->
+                        val q = latestQuad
                         val w = boxSize.width.coerceAtLeast(1).toFloat()
                         val h = boxSize.height.coerceAtLeast(1).toFloat()
                         val corners = listOf(
-                            Offset(quad.topLeft.x * w, quad.topLeft.y * h),
-                            Offset(quad.topRight.x * w, quad.topRight.y * h),
-                            Offset(quad.bottomRight.x * w, quad.bottomRight.y * h),
-                            Offset(quad.bottomLeft.x * w, quad.bottomLeft.y * h),
+                            Offset(q.topLeft.x * w, q.topLeft.y * h),
+                            Offset(q.topRight.x * w, q.topRight.y * h),
+                            Offset(q.bottomRight.x * w, q.bottomRight.y * h),
+                            Offset(q.bottomLeft.x * w, q.bottomLeft.y * h),
                         )
                         var nearest = -1
-                        var minDist = 110f
+                        var minDist = 150f
                         corners.forEachIndexed { idx, pt ->
                             val d = hypot(pt.x - start.x, pt.y - start.y)
                             if (d < minDist) {
@@ -783,27 +836,45 @@ private fun InteractiveQuadCropCanvas(
                     },
                     onDragEnd = { activeCorner = -1 },
                     onDragCancel = { activeCorner = -1 },
-                    onDrag = { change, _ ->
-                        if (activeCorner < 0) return@detectDragGestures
+                    onDrag = { change, dragAmount ->
+                        val idx = activeCorner
+                        if (idx < 0) return@detectDragGestures
                         change.consume()
+                        val q = latestQuad
                         val w = boxSize.width.coerceAtLeast(1).toFloat()
                         val h = boxSize.height.coerceAtLeast(1).toFloat()
-                        val nx = (change.position.x / w).coerceIn(0.01f, 0.99f)
-                        val ny = (change.position.y / h).coerceIn(0.01f, 0.99f)
-                        val updated = when (activeCorner) {
-                            0 -> quad.copy(topLeft = NormalizedPoint(nx.coerceAtMost(quad.topRight.x - 0.08f), ny.coerceAtMost(quad.bottomLeft.y - 0.08f)))
-                            1 -> quad.copy(topRight = NormalizedPoint(nx.coerceAtLeast(quad.topLeft.x + 0.08f), ny.coerceAtMost(quad.bottomRight.y - 0.08f)))
-                            2 -> quad.copy(bottomRight = NormalizedPoint(nx.coerceAtLeast(quad.bottomLeft.x + 0.08f), ny.coerceAtLeast(quad.topRight.y + 0.08f)))
-                            3 -> quad.copy(bottomLeft = NormalizedPoint(nx.coerceAtMost(quad.bottomRight.x - 0.08f), ny.coerceAtLeast(quad.topLeft.y + 0.08f)))
-                            else -> quad
+                        val dx = dragAmount.x / w
+                        val dy = dragAmount.y / h
+                        val updated = when (idx) {
+                            0 -> {
+                                val nx = (q.topLeft.x + dx).coerceIn(0.005f, q.topRight.x - 0.08f)
+                                val ny = (q.topLeft.y + dy).coerceIn(0.005f, q.bottomLeft.y - 0.08f)
+                                q.copy(topLeft = NormalizedPoint(nx, ny))
+                            }
+                            1 -> {
+                                val nx = (q.topRight.x + dx).coerceIn(q.topLeft.x + 0.08f, 0.995f)
+                                val ny = (q.topRight.y + dy).coerceIn(0.005f, q.bottomRight.y - 0.08f)
+                                q.copy(topRight = NormalizedPoint(nx, ny))
+                            }
+                            2 -> {
+                                val nx = (q.bottomRight.x + dx).coerceIn(q.bottomLeft.x + 0.08f, 0.995f)
+                                val ny = (q.bottomRight.y + dy).coerceIn(q.topRight.y + 0.08f, 0.995f)
+                                q.copy(bottomRight = NormalizedPoint(nx, ny))
+                            }
+                            3 -> {
+                                val nx = (q.bottomLeft.x + dx).coerceIn(0.005f, q.bottomRight.x - 0.08f)
+                                val ny = (q.bottomLeft.y + dy).coerceIn(q.topLeft.y + 0.08f, 0.995f)
+                                q.copy(bottomLeft = NormalizedPoint(nx, ny))
+                            }
+                            else -> q
                         }
-                        onQuadChange(updated)
+                        latestOnQuadChange(updated)
                     },
                 )
             },
     ) {
         Image(
-            bitmap = bitmap.asImageBitmap(),
+            bitmap = imageBitmap,
             contentDescription = "Captured photo for edge crop",
             contentScale = ContentScale.FillBounds,
             modifier = Modifier.fillMaxSize(),
@@ -830,14 +901,19 @@ private fun InteractiveQuadCropCanvas(
                 val isSelected = idx == activeCorner
                 drawCircle(
                     color = Color.White,
-                    radius = if (isSelected) 22f else 17f,
+                    radius = if (isSelected) 28f else 20f,
                     center = pt,
                 )
                 drawCircle(
                     color = if (isSelected) Color(0xFFF59E0B) else Color(0xFF0284C7),
-                    radius = if (isSelected) 16f else 12f,
+                    radius = if (isSelected) 20f else 14f,
                     center = pt,
                 )
+                if (isSelected) {
+                    // Subtle crosshair inside active corner for pinpoint alignment
+                    drawLine(Color.White, Offset(pt.x - 10f, pt.y), Offset(pt.x + 10f, pt.y), strokeWidth = 2.5f)
+                    drawLine(Color.White, Offset(pt.x, pt.y - 10f), Offset(pt.x, pt.y + 10f), strokeWidth = 2.5f)
+                }
             }
         }
     }

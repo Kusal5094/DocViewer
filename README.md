@@ -5,7 +5,7 @@
 <h1 align="center">DocViewer</h1>
 
 <p align="center">
-  A lightweight (~1.9 MB), 100% offline Android document viewer, editor, and converter built with <strong>Kotlin</strong> and <strong>Jetpack Compose</strong> for <strong>PDF</strong>, <strong>DOCX</strong>, <strong>XLSX</strong>, <strong>XLS</strong>, and <strong>PPTX</strong> files.
+  A lightweight (~2.1 MB), 100% offline Android document viewer, smart scanner, editor, and converter built with <strong>Kotlin</strong> and <strong>Jetpack Compose</strong> for <strong>PDF</strong>, <strong>DOCX</strong>, <strong>XLSX</strong>, <strong>XLS</strong>, and <strong>PPTX</strong> files.
 </p>
 
 ---
@@ -14,12 +14,12 @@
 
 Anyone can download and install the ready-to-use APK directly on an Android device:
 
-- **Direct APK Download**: [**Download DocViewer v1.4.1 (`DocViewer-v1.4.1.apk`, ~2.0 MB)**](releases/DocViewer-v1.4.1.apk?raw=true)
+- **Direct APK Download**: [**Download DocViewer v1.4.2 (`DocViewer-v1.4.2.apk`, ~2.1 MB)**](releases/DocViewer-v1.4.2.apk?raw=true)
 - **Website & Privacy Policy**: [DocViewer Homepage](https://kusal5094.github.io/DocViewer/) • [Privacy Policy](https://kusal5094.github.io/DocViewer/privacy-policy.html) • [Security Policy](SECURITY.md)
 - **Releases Page**: Check the [GitHub Releases](../../releases) tab for tagged builds.
 
 ### Installation Steps
-1. Tap the download link above on your Android phone to download `DocViewer-v1.4.1.apk`.
+1. Tap the download link above on your Android phone to download `DocViewer-v1.4.2.apk`.
 2. Open the downloaded file from your Notifications or Files app.
 3. If prompted, allow **Install unknown apps** for your browser or file manager, then tap **Install**.
 
@@ -64,7 +64,7 @@ Anyone can download and install the ready-to-use APK directly on an Android devi
 ### Additional Highlights
 - **Starred Documents & In-Document Bookmarks**: Pin important files to the top of the Home screen, and save bookmarks to specific pages, slides, sections, or spreadsheet rows for 1-tap jumping.
 - **Smart Resume Reading**: Remembers your last page, slide, section, or Excel row per document and asks *"Continue where you left off?"* when you reopen the file.
-- **100% Offline & Tiny Footprint**: Pure Kotlin OOXML parsers/writers + Android `PdfRenderer`/`PdfDocument` + lightweight `jxl` for legacy `.xls`—minified release APK is under **2 MB** with zero cloud uploads.
+- **100% Offline & Tiny Footprint**: Pure Kotlin OOXML parsers/writers + Android `PdfRenderer`/`PdfDocument` + lightweight `jxl` for legacy `.xls` + offline scanner—minified release APK is **~2.1 MB** with zero cloud uploads.
 - **Google Play Store Ready**: Configured with `applicationId = "com.kusal.docviewer"`, Play Billing Library v7, [Privacy Policy](docs/privacy-policy.html), and signed `.aab` build instructions in [PLAY_STORE_RELEASE.md](PLAY_STORE_RELEASE.md).
 - **System File Integration**: Registers `ACTION_VIEW` and `ACTION_SEND` intent filters so you can open or share documents directly from file managers, email, and messaging apps.
 - **Recent Files & Quick Filtering**: Persisted recent files list with type filter chips and filename search (clearing recents preserves your Starred documents).
@@ -76,21 +76,23 @@ Anyone can download and install the ready-to-use APK directly on an Android devi
 ```text
 DocViewer/
 ├── .github/workflows/
-│   ├── android-ci.yml                 # CI: unit tests & debug APK build
-│   └── release.yml                    # Auto-builds & publishes APK on v* tags
+│   ├── android-ci.yml                 # CI: unit tests, debug APK & Play Store flag check
+│   └── release.yml                    # Verifies tests & publishes pre-signed APK on v* tags
 ├── assets/
 │   └── app_icon.png                   # App icon artwork (512×512)
 ├── docs/
-│   └── privacy-policy.html            # Play Store Privacy Policy (GitHub Pages ready)
+│   ├── index.html                     # DocViewer landing page (GitHub Pages)
+│   └── privacy-policy.html            # Play Store Privacy Policy (GitHub Pages)
 ├── releases/
-│   └── DocViewer-v1.4.1.apk           # Ready-to-install signed Android APK
+│   └── DocViewer-v1.4.2.apk           # Ready-to-install signed Android APK
 ├── PLAY_STORE_RELEASE.md              # Step-by-step Play Store signing & launch guide
+├── SECURITY.md                        # Security & open-core architecture policy
 ├── app/
 │   ├── proguard-rules.pro
 │   └── src/
 │       ├── main/
 │       │   ├── AndroidManifest.xml
-│       │   ├── res/                   # Adaptive, monochrome & legacy launcher icons
+│       │   ├── res/                   # Adaptive, monochrome & legacy launcher icons + Light/Dark themes
 │       │   └── kotlin/com/example/docviewer/
 │       │       ├── MainActivity.kt
 │       │       ├── billing/           # ProAccessContract (open-core interface)
@@ -98,6 +100,7 @@ DocViewer/
 │       │       ├── data/              # RecentFilesRepository, DocumentProgressRepository, ReadingPreferences
 │       │       ├── model/             # DocumentType, DocumentItem, DocumentContent
 │       │       ├── parser/            # DocumentLoader, Docx/Xlsx/Xls/Pptx parsers, OoxmlUtils
+│       │       ├── scanner/           # DocumentEdgeScanner (Sobel auto-edge detection & perspective crop)
 │       │       └── ui/
 │       │           ├── HomeScreen.kt
 │       │           ├── ViewerScreen.kt
@@ -105,10 +108,11 @@ DocViewer/
 │       │           ├── AppStrings.kt          # English / Sinhala / Tamil UI strings
 │       │           ├── DocViewerViewModel.kt
 │       │           ├── AppIcons.kt
+│       │           ├── scanner/               # DocumentScannerSheet (1-side Doc & 2-side ID Card UI)
 │       │           ├── theme/
 │       │           └── viewers/               # Pdf/Docx/Xlsx/Pptx viewers, PdfSignatureUi, PinchZoomModifier
 │       ├── publicStub/                # Open-source free-tier stub (private billing module excluded from Git)
-│       ├── test/                      # JVM unit tests for parsers, writers & safety checks
+│       ├── test/                      # JVM unit tests for parsers, writers, scanner & safety checks
 │       └── androidTest/               # On-device instrumented tests across all 5 formats
 ├── gradle/libs.versions.toml
 ├── build.gradle.kts
@@ -128,11 +132,11 @@ DocViewer/
 # Run JVM unit tests
 .\gradlew.bat testDebugUnitTest
 
-# Build minified release APK (~1.9 MB)
+# Build minified release APK (~2.1 MB)
 .\gradlew.bat assembleRelease
 
 # Build Google Play Store Android App Bundle (.aab)
-.\gradlew.bat bundleRelease
+.\gradlew.bat bundleRelease -PplayStore=true
 
 # Run on-device instrumented tests (requires a connected device or emulator)
 .\gradlew.bat connectedDebugAndroidTest
@@ -145,18 +149,18 @@ adb install -r app\build\outputs\apk\release\app-release.apk
 ```bash
 ./gradlew testDebugUnitTest
 ./gradlew assembleRelease
-./gradlew bundleRelease
+./gradlew bundleRelease -PplayStore=true
 ./gradlew connectedDebugAndroidTest
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
 ## Publishing a New GitHub Release
 
-Push a version tag to automatically build and publish an official GitHub Release with the APK attached:
+After building and committing your signed APK at `releases/DocViewer-vX.Y.Z.apk`, push the matching tag to run tests and publish the official GitHub Release:
 
 ```bash
-git tag v1.4.1
-git push origin v1.4.1
+git tag v1.4.2
+git push origin v1.4.2
 ```
 
 ## License

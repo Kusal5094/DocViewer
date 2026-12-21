@@ -103,29 +103,213 @@ object DocumentEdgeScanner {
     }
 
     /**
-     * Automatically detects the 4 corners of a document or ID card placed on a contrasting surface.
-     * Falls back cleanly to a neat inset quad if the frame is uniform or already tightly cropped.
+     * Automatically detects the 4 corners of a document, book, or ID card even on mixed/cluttered
+     * backgrounds (e.g., laptop keyboard + wooden desk):
+     * 1) Computes Sobel edge gradients (horizontal & vertical energy) + local contrast
+     * 2) Fits the strongest Top, Bottom, Left, and Right boundary lines (weighted linear fit / angle scan)
+     * 3) Intersects the 4 lines to recover accurate perspective corners
+     * 4) Falls back to multi-border foreground segmentation if edges are faint
      */
     fun detectDocumentQuad(bitmap: Bitmap): DocumentQuad {
         val srcW = bitmap.width
         val srcH = bitmap.height
         if (srcW < 32 || srcH < 32) return DocumentQuad.defaultInset()
 
-        // Downscale for fast analysis (~40ms)
         val scale = min(1f, 300f / max(srcW, srcH).toFloat())
         val w = (srcW * scale).roundToInt().coerceAtLeast(32)
         val h = (srcH * scale).roundToInt().coerceAtLeast(32)
-        val small = if (w == srcW && h == srcH) {
-            bitmap
-        } else {
-            Bitmap.createScaledBitmap(bitmap, w, h, true)
-        }
+        val small = if (w == srcW && h == srcH) bitmap else Bitmap.createScaledBitmap(bitmap, w, h, true)
 
         val pixels = IntArray(w * h)
         small.getPixels(pixels, 0, w, 0, 0, w, h)
         if (small !== bitmap) small.recycle()
 
-        // 1. Estimate background RGB from the outer 5% border ring
+        // 1. Grayscale + Gaussian 3x3 blur to suppress keyboard/wood texture noise
+        val rawGray = IntArray(w * h) { i ->
+            val c = pixels[i]
+            (Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000
+        }
+        val gray = IntArray(w * h)
+        for (y in 1 until h - 1) {
+            val r0 = (y - 1) * w
+            val r1 = y * w
+            val r2 = (y + 1) * w
+            for (x in 1 until w - 1) {
+                gray[r1 + x] = (
+                    rawGray[r0 + x - 1] + 2 * rawGray[r0 + x] + rawGray[r0 + x + 1] +
+                        2 * rawGray[r1 + x - 1] + 4 * rawGray[r1 + x] + 2 * rawGray[r1 + x + 1] +
+                        rawGray[r2 + x - 1] + 2 * rawGray[r2 + x] + rawGray[r2 + x + 1]
+                    ) shr 4
+            }
+        }
+
+        // 2. Color-channel Sobel (max of R, G, B, Gray gradients) so colored book/ID edges pop even against dark desks
+        val gxAbs = IntArray(w * h)
+        val gyAbs = IntArray(w * h)
+        for (y in 1 until h - 1) {
+            val r0 = (y - 1) * w
+            val r1 = y * w
+            val r2 = (y + 1) * w
+            for (x in 1 until w - 1) {
+                val idx = r1 + x
+                val gxG = abs(
+                    -gray[r0 + x - 1] + gray[r0 + x + 1] -
+                        2 * gray[r1 + x - 1] + 2 * gray[r1 + x + 1] -
+                        gray[r2 + x - 1] + gray[r2 + x + 1]
+                )
+                val gyG = abs(
+                    -gray[r0 + x - 1] - 2 * gray[r0 + x] - gray[r0 + x + 1] +
+                        gray[r2 + x - 1] + 2 * gray[r2 + x] + gray[r2 + x + 1]
+                )
+                // Also include chroma step for colored covers/cards against neutral backgrounds
+                val cL = pixels[r1 + x - 1]
+                val cR = pixels[r1 + x + 1]
+                val cT = pixels[r0 + x]
+                val cB = pixels[r2 + x]
+                val chromaX = abs(Color.red(cR) - Color.red(cL)) + abs(Color.green(cR) - Color.green(cL)) + abs(Color.blue(cR) - Color.blue(cL))
+                val chromaY = abs(Color.red(cB) - Color.red(cT)) + abs(Color.green(cB) - Color.green(cT)) + abs(Color.blue(cB) - Color.blue(cT))
+
+                gxAbs[idx] = max(gxG, chromaX)
+                gyAbs[idx] = max(gyG, chromaY)
+            }
+        }
+
+        // 3. Try directional line-pair edge detection (finds angled Top, Bottom, Left, Right document edges)
+        val edgeQuad = detectQuadByBoundaryLines(w, h, gxAbs, gyAbs)
+        if (edgeQuad != null && isReasonableQuad(edgeQuad)) {
+            return edgeQuad
+        }
+
+        // 4. Fallback: per-side background distance segmentation
+        return detectQuadByBorderContrast(w, h, pixels) ?: DocumentQuad.defaultInset()
+    }
+
+    /**
+     * Scans tilted candidate lines for the 4 document edges (Top, Bottom, Left, Right)
+     * in their expected regions, then intersects them to produce exact perspective corners.
+     */
+    private fun detectQuadByBoundaryLines(
+        w: Int,
+        h: Int,
+        gxAbs: IntArray,
+        gyAbs: IntArray,
+    ): DocumentQuad? {
+        // Horizontal line: y = m*x + b (slope m in [-0.22..0.22])
+        fun findBestHorizontalLine(yMinFrac: Float, yMaxFrac: Float, xStartFrac: Float, xEndFrac: Float): Pair<Float, Float>? {
+            val yStart = (h * yMinFrac).toInt().coerceIn(3, h - 4)
+            val yEnd = (h * yMaxFrac).toInt().coerceIn(yStart + 1, h - 3)
+            val x0 = (w * xStartFrac).toInt().coerceIn(4, w - 5)
+            val x1 = (w * xEndFrac).toInt().coerceIn(x0 + 10, w - 4)
+            val span = (x1 - x0).toFloat()
+
+            var bestScore = 0f
+            var bestM = 0f
+            var bestB = (yStart + yEnd) / 2f
+
+            // Sample slopes from -0.22 to +0.22 in 0.02 steps
+            for (sIdx in -11..11) {
+                val m = sIdx * 0.02f
+                val midX = (x0 + x1) * 0.5f
+                for (yc in yStart..yEnd step 2) {
+                    val b = yc - m * midX
+                    var score = 0f
+                    var strongCount = 0
+                    for (x in x0..x1 step 2) {
+                        val y = (m * x + b).roundToInt()
+                        if (y in 2 until h - 2) {
+                            val idx = y * w + x
+                            val e = gyAbs[idx]
+                            val penalty = gxAbs[idx] * 0.35f
+                            val contrib = (e - penalty).coerceAtLeast(0f).coerceAtMost(240f)
+                            score += contrib
+                            if (e > 70) strongCount++
+                        }
+                    }
+                    // Require continuous edge support across at least 35% of sampled points
+                    val coverage = strongCount / (span * 0.5f)
+                    val weighted = score * (0.5f + coverage.coerceAtMost(1f))
+                    if (weighted > bestScore && coverage > 0.32f) {
+                        bestScore = weighted
+                        bestM = m
+                        bestB = b
+                    }
+                }
+            }
+            return if (bestScore > 0f) bestM to bestB else null
+        }
+
+        // Vertical line: x = m*y + b (slope m in [-0.22..0.22])
+        fun findBestVerticalLine(xMinFrac: Float, xMaxFrac: Float, yStartFrac: Float, yEndFrac: Float): Pair<Float, Float>? {
+            val xStart = (w * xMinFrac).toInt().coerceIn(3, w - 4)
+            val xEnd = (w * xMaxFrac).toInt().coerceIn(xStart + 1, w - 3)
+            val y0 = (h * yStartFrac).toInt().coerceIn(4, h - 5)
+            val y1 = (h * yEndFrac).toInt().coerceIn(y0 + 10, h - 4)
+            val span = (y1 - y0).toFloat()
+
+            var bestScore = 0f
+            var bestM = 0f
+            var bestB = (xStart + xEnd) / 2f
+
+            for (sIdx in -11..11) {
+                val m = sIdx * 0.02f
+                val midY = (y0 + y1) * 0.5f
+                for (xc in xStart..xEnd step 2) {
+                    val b = xc - m * midY
+                    var score = 0f
+                    var strongCount = 0
+                    for (y in y0..y1 step 2) {
+                        val x = (m * y + b).roundToInt()
+                        if (x in 2 until w - 2) {
+                            val idx = y * w + x
+                            val e = gxAbs[idx]
+                            val penalty = gyAbs[idx] * 0.35f
+                            val contrib = (e - penalty).coerceAtLeast(0f).coerceAtMost(240f)
+                            score += contrib
+                            if (e > 70) strongCount++
+                        }
+                    }
+                    val coverage = strongCount / (span * 0.5f)
+                    val weighted = score * (0.5f + coverage.coerceAtMost(1f))
+                    if (weighted > bestScore && coverage > 0.32f) {
+                        bestScore = weighted
+                        bestM = m
+                        bestB = b
+                    }
+                }
+            }
+            return if (bestScore > 0f) bestM to bestB else null
+        }
+
+        val topLine = findBestHorizontalLine(0.03f, 0.44f, 0.18f, 0.82f) ?: return null
+        val bottomLine = findBestHorizontalLine(0.56f, 0.97f, 0.18f, 0.82f) ?: return null
+
+        val topMidY = (topLine.first * (w * 0.5f) + topLine.second) / h
+        val botMidY = (bottomLine.first * (w * 0.5f) + bottomLine.second) / h
+        val yBandTop = (topMidY + 0.04f).coerceIn(0.08f, 0.45f)
+        val yBandBot = (botMidY - 0.04f).coerceIn(yBandTop + 0.15f, 0.92f)
+
+        val leftLine = findBestVerticalLine(0.03f, 0.44f, yBandTop, yBandBot) ?: return null
+        val rightLine = findBestVerticalLine(0.56f, 0.97f, yBandTop, yBandBot) ?: return null
+
+        // Intersect horizontal (y = mh*x + bh) with vertical (x = mv*y + bv)
+        fun intersect(hLine: Pair<Float, Float>, vLine: Pair<Float, Float>): NormalizedPoint? {
+            val (mh, bh) = hLine
+            val (mv, bv) = vLine
+            val denom = 1f - mh * mv
+            if (abs(denom) < 0.1f) return null
+            val x = (mv * bh + bv) / denom
+            val y = mh * x + bh
+            return NormalizedPoint((x / w).coerceIn(0.01f, 0.99f), (y / h).coerceIn(0.01f, 0.99f))
+        }
+
+        val tl = intersect(topLine, leftLine) ?: return null
+        val tr = intersect(topLine, rightLine) ?: return null
+        val br = intersect(bottomLine, rightLine) ?: return null
+        val bl = intersect(bottomLine, leftLine) ?: return null
+        return DocumentQuad(tl, tr, br, bl)
+    }
+
+    private fun detectQuadByBorderContrast(w: Int, h: Int, pixels: IntArray): DocumentQuad? {
         val borderX = max(2, (w * 0.05f).toInt())
         val borderY = max(2, (h * 0.05f).toInt())
         var sumR = 0L
@@ -143,58 +327,34 @@ object DocumentEdgeScanner {
                 }
             }
         }
-        if (borderCount == 0) return DocumentQuad.defaultInset()
+        if (borderCount == 0) return null
         val bgR = (sumR / borderCount).toInt()
         val bgG = (sumG / borderCount).toInt()
         val bgB = (sumB / borderCount).toInt()
 
-        // 2. Compute per-pixel distance from background & adaptive threshold
         val dists = IntArray(w * h)
         var maxDist = 0
         var sumDist = 0L
         for (i in pixels.indices) {
             val c = pixels[i]
-            val dr = Color.red(c) - bgR
-            val dg = Color.green(c) - bgG
-            val db = Color.blue(c) - bgB
-            val d = abs(dr) + abs(dg) + abs(db)
+            val d = abs(Color.red(c) - bgR) + abs(Color.green(c) - bgG) + abs(Color.blue(c) - bgB)
             dists[i] = d
             if (d > maxDist) maxDist = d
             sumDist += d
         }
-        if (maxDist < 55) return DocumentQuad.defaultInset()
-
-        val meanDist = (sumDist / pixels.size).toInt()
-        val threshold = max(55, ((meanDist * 1.15f).toInt()).coerceAtMost(210))
-
+        if (maxDist < 55) return null
+        val threshold = max(55, (((sumDist / pixels.size) * 1.15f).toInt()).coerceAtMost(210))
         val mask = BooleanArray(w * h) { i -> dists[i] >= threshold }
 
-        // 3. Light 3x3 majority smoothing to remove background speckles
-        val smooth = BooleanArray(w * h)
-        for (y in 1 until h - 1) {
-            val row = y * w
-            for (x in 1 until w - 1) {
-                var count = 0
-                for (dy in -1..1) {
-                    val r = (y + dy) * w
-                    for (dx in -1..1) {
-                        if (mask[r + x + dx]) count++
-                    }
-                }
-                smooth[row + x] = count >= 5
-            }
-        }
-
-        // 4. Find largest connected foreground component via iterative BFS
         val visited = BooleanArray(w * h)
         val queue = IntArray(w * h)
         var bestComponent = IntArray(0)
         var bestSize = 0
-        val minArea = (w * h * 0.06f).toInt()
+        val minArea = (w * h * 0.08f).toInt()
         val maxArea = (w * h * 0.94f).toInt()
 
-        for (start in smooth.indices) {
-            if (!smooth[start] || visited[start]) continue
+        for (start in mask.indices) {
+            if (!mask[start] || visited[start]) continue
             var head = 0
             var tail = 0
             queue[tail++] = start
@@ -203,32 +363,18 @@ object DocumentEdgeScanner {
                 val cur = queue[head++]
                 val cx = cur % w
                 val cy = cur / w
-                if (cx > 0) {
-                    val n = cur - 1
-                    if (smooth[n] && !visited[n]) { visited[n] = true; queue[tail++] = n }
-                }
-                if (cx + 1 < w) {
-                    val n = cur + 1
-                    if (smooth[n] && !visited[n]) { visited[n] = true; queue[tail++] = n }
-                }
-                if (cy > 0) {
-                    val n = cur - w
-                    if (smooth[n] && !visited[n]) { visited[n] = true; queue[tail++] = n }
-                }
-                if (cy + 1 < h) {
-                    val n = cur + w
-                    if (smooth[n] && !visited[n]) { visited[n] = true; queue[tail++] = n }
-                }
+                if (cx > 0 && mask[cur - 1] && !visited[cur - 1]) { visited[cur - 1] = true; queue[tail++] = cur - 1 }
+                if (cx + 1 < w && mask[cur + 1] && !visited[cur + 1]) { visited[cur + 1] = true; queue[tail++] = cur + 1 }
+                if (cy > 0 && mask[cur - w] && !visited[cur - w]) { visited[cur - w] = true; queue[tail++] = cur - w }
+                if (cy + 1 < h && mask[cur + w] && !visited[cur + w]) { visited[cur + w] = true; queue[tail++] = cur + w }
             }
             if (tail in minArea..maxArea && tail > bestSize) {
                 bestSize = tail
                 bestComponent = queue.copyOf(tail)
             }
         }
+        if (bestSize < minArea) return null
 
-        if (bestSize < minArea) return DocumentQuad.defaultInset()
-
-        // 5. Extract 4 extremal quadrilateral corners: min(x+y), max(x-y), max(x+y), min(x-y)
         var tlIdx = bestComponent[0]
         var trIdx = bestComponent[0]
         var brIdx = bestComponent[0]
@@ -237,25 +383,21 @@ object DocumentEdgeScanner {
         var maxSum = Int.MIN_VALUE
         var maxDiff = Int.MIN_VALUE
         var minDiff = Int.MAX_VALUE
-
         for (idx in bestComponent) {
             val x = idx % w
             val y = idx / w
-            val sum = x + y
-            val diff = x - y
-            if (sum < minSum) { minSum = sum; tlIdx = idx }
-            if (sum > maxSum) { maxSum = sum; brIdx = idx }
-            if (diff > maxDiff) { maxDiff = diff; trIdx = idx }
-            if (diff < minDiff) { minDiff = diff; blIdx = idx }
+            if (x + y < minSum) { minSum = x + y; tlIdx = idx }
+            if (x + y > maxSum) { maxSum = x + y; brIdx = idx }
+            if (x - y > maxDiff) { maxDiff = x - y; trIdx = idx }
+            if (x - y < minDiff) { minDiff = x - y; blIdx = idx }
         }
-
-        val tl = NormalizedPoint((tlIdx % w).toFloat() / w, (tlIdx / w).toFloat() / h)
-        val tr = NormalizedPoint((trIdx % w).toFloat() / w, (trIdx / w).toFloat() / h)
-        val br = NormalizedPoint((brIdx % w).toFloat() / w, (brIdx / w).toFloat() / h)
-        val bl = NormalizedPoint((blIdx % w).toFloat() / w, (blIdx / w).toFloat() / h)
-
-        val candidate = DocumentQuad(tl, tr, br, bl)
-        return if (isReasonableQuad(candidate)) candidate else DocumentQuad.defaultInset()
+        val candidate = DocumentQuad(
+            topLeft = NormalizedPoint((tlIdx % w).toFloat() / w, (tlIdx / w).toFloat() / h),
+            topRight = NormalizedPoint((trIdx % w).toFloat() / w, (trIdx / w).toFloat() / h),
+            bottomRight = NormalizedPoint((brIdx % w).toFloat() / w, (brIdx / w).toFloat() / h),
+            bottomLeft = NormalizedPoint((blIdx % w).toFloat() / w, (blIdx / w).toFloat() / h),
+        )
+        return candidate.takeIf { isReasonableQuad(it) }
     }
 
     internal fun isReasonableQuad(q: DocumentQuad): Boolean {

@@ -54,7 +54,7 @@ fun QuickTopBottomButtons(
             color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
             shape = CircleShape,
             shadowElevation = 4.dp,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(44.dp),
         ) {
             IconButton(onClick = onGoTop) {
                 Icon(
@@ -69,7 +69,7 @@ fun QuickTopBottomButtons(
             color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
             shape = CircleShape,
             shadowElevation = 4.dp,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(44.dp),
         ) {
             IconButton(onClick = onGoBottom) {
                 Icon(

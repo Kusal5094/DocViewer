@@ -259,7 +259,7 @@ fun PdfViewer(
                     onGoBottom = { scope.launch { listState.animateScrollToItem(content.pageCount - 1) } },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 14.dp, bottom = 18.dp),
+                        .padding(end = 14.dp, bottom = 68.dp),
                 )
             }
 
