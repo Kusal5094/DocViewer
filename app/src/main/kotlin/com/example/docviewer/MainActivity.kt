@@ -38,6 +38,8 @@ import com.example.docviewer.ui.HomeScreen
 import com.example.docviewer.ui.ProPaywallSheet
 import com.example.docviewer.ui.ViewerScreen
 import com.example.docviewer.ui.ViewerUiState
+import com.example.docviewer.ui.scanner.DocumentScannerDialog
+import com.example.docviewer.ui.scanner.ScanOutputResult
 import com.example.docviewer.ui.theme.DocViewerTheme
 
 class MainActivity : ComponentActivity() {
@@ -101,6 +103,9 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
     val exportStatus by viewModel.exportStatus.collectAsStateWithLifecycle()
     val sharePayload by viewModel.sharePayload.collectAsStateWithLifecycle()
     var showHomePaywall by remember { mutableStateOf(false) }
+    var showHomeScanner by remember { mutableStateOf(false) }
+    var pendingHomeScan by remember { mutableStateOf<ScanOutputResult?>(null) }
+    var pendingHomeScanAsImage by remember { mutableStateOf(false) }
     var pendingHomeUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var pendingHomeTask by remember { mutableStateOf<PendingHomePdfTask?>(null) }
     var showHomeSaveOrShareDialog by remember { mutableStateOf(false) }
@@ -154,6 +159,17 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
         }
     }
 
+    val createHomeScanFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*"),
+    ) { outUri: Uri? ->
+        val scan = pendingHomeScan
+        val asImg = pendingHomeScanAsImage
+        pendingHomeScan = null
+        if (outUri != null && scan != null) {
+            if (asImg) viewModel.saveScanAsImageToUri(scan, outUri) else viewModel.saveScanAsPdfToUri(scan, outUri)
+        }
+    }
+
     val createHomePdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf"),
     ) { outUri: Uri? ->
@@ -193,6 +209,7 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
             appLanguage = readingSettings.language,
             onSelectLanguage = viewModel::setAppLanguage,
             onOpenPremium = { showHomePaywall = true },
+            onOpenScanner = { showHomeScanner = true },
             onPickImagesToPdf = { pickImagesLauncher.launch(arrayOf("image/*")) },
             onPickMergePdfs = { pickPdfsToMergeLauncher.launch(arrayOf("application/pdf")) },
             onCreateNewDocument = viewModel::createNewDocument,
@@ -263,6 +280,33 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
             )
         }
 
+        if (showHomeScanner) {
+            DocumentScannerDialog(
+                attachTargetLabel = null,
+                onSaveAsPdf = { result ->
+                    showHomeScanner = false
+                    pendingHomeScan = result
+                    pendingHomeScanAsImage = false
+                    createHomeScanFileLauncher.launch("${result.title}.pdf")
+                },
+                onSaveAsImage = { result ->
+                    showHomeScanner = false
+                    pendingHomeScan = result
+                    pendingHomeScanAsImage = true
+                    createHomeScanFileLauncher.launch("${result.title}.png")
+                },
+                onShareAsPdf = { result ->
+                    showHomeScanner = false
+                    viewModel.shareScanAsPdf(result)
+                },
+                onShareAsImage = { result ->
+                    showHomeScanner = false
+                    viewModel.shareScanAsImage(result)
+                },
+                onDismiss = { showHomeScanner = false },
+            )
+        }
+
         if (showHomePaywall) {
             ProPaywallSheet(
                 plans = proPlans,
@@ -322,6 +366,11 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
             onRedoEdit = viewModel::redoEdit,
             onExportToUri = viewModel::exportDocumentToUri,
             onShareExport = viewModel::shareExportedDocument,
+            onSaveScanAsPdf = viewModel::saveScanAsPdfToUri,
+            onSaveScanAsImage = viewModel::saveScanAsImageToUri,
+            onShareScanAsPdf = viewModel::shareScanAsPdf,
+            onShareScanAsImage = viewModel::shareScanAsImage,
+            onAttachScanToDocument = viewModel::attachScanToCurrentDocument,
             onClose = viewModel::closeDocument,
             onRetry = viewModel::retryCurrent,
         )

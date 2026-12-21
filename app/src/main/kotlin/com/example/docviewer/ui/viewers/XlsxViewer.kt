@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -63,7 +64,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.docviewer.data.ReadingTheme
+import com.example.docviewer.model.AttachedScanImage
 import com.example.docviewer.model.DocumentContent
+import com.example.docviewer.model.DocumentType
 import com.example.docviewer.model.SheetRow
 import com.example.docviewer.model.SpreadsheetSheet
 import com.example.docviewer.parser.XlsxParser
@@ -341,6 +344,60 @@ fun XlsxViewer(
                         }
                     }
                 }
+            }
+
+            var previewAttachedScan by remember { mutableStateOf<AttachedScanImage?>(null) }
+
+            if (content.attachedScans.isNotEmpty()) {
+                Surface(color = readingTheme.headerBg, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.AttachFile,
+                            contentDescription = null,
+                            tint = DocumentType.XLSX.accentColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Attached (${content.attachedScans.size}):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = readingTheme.text,
+                        )
+                        content.attachedScans.forEach { scan ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { previewAttachedScan = scan },
+                                label = { Text(scan.label, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = readingTheme.border)
+            }
+
+            previewAttachedScan?.let { scan ->
+                AlertDialog(
+                    onDismissRequest = { previewAttachedScan = null },
+                    title = { Text(scan.label) },
+                    text = {
+                        AsyncDecodedImage(
+                            bytes = scan.bytes,
+                            cacheKey = "${scan.label}_${scan.bytes.size}",
+                            contentDescription = scan.label,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { previewAttachedScan = null }) { Text("Close") }
+                    },
+                )
             }
 
             if (isEditing) {

@@ -59,6 +59,7 @@ enum class ExportAction(
     PPTX_TO_TXT("Export Slide Outline", "Text outline including speaker notes (.txt)", "txt", "text/plain"),
     SAVE_PPTX("Save Copy as PPTX", "Save edited presentation (.pptx)", "pptx", DocumentType.PPTX.primaryMimeType),
 
+    SAVE_PDF("Save Updated PDF", "Save PDF with attached scans (.pdf)", "pdf", "application/pdf"),
     PDF_SIGN_PAGE("Sign PDF Page", "Draw your signature onto any page & save/share signed PDF", "pdf", "application/pdf"),
     PDF_SPLIT_RANGE("Split / Extract Pages to PDF", "Create a new PDF from selected page range", "pdf", "application/pdf"),
     PDF_PAGE_TO_PNG("Export Current Page as PNG", "High-resolution PNG image of this page", "png", "image/png"),
@@ -91,6 +92,7 @@ fun availableExportActions(content: DocumentContent, docType: DocumentType): Lis
         ExportAction.PPTX_TO_TXT,
     )
     is DocumentContent.Pdf -> listOf(
+        ExportAction.SAVE_PDF,
         ExportAction.PDF_SIGN_PAGE,
         ExportAction.PDF_SPLIT_RANGE,
         ExportAction.PDF_PAGE_TO_PNG,
@@ -106,6 +108,7 @@ fun ProToolsBottomSheet(
     hasUnsavedEdits: Boolean,
     onSelectExport: (ExportAction) -> Unit,
     onShareExport: (ExportAction) -> Unit,
+    onOpenScannerToAttach: () -> Unit,
     onOpenEditor: () -> Unit,
     onAddNewRowOrSlide: () -> Unit,
     onOpenPaywall: () -> Unit,
@@ -213,6 +216,46 @@ fun ProToolsBottomSheet(
                     )
                 }
                 HorizontalDivider()
+            }
+
+            OutlinedCard(
+                onClick = { if (isPro) onOpenScannerToAttach() else onOpenPaywall() },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.DocumentScanner,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Scan & Attach Doc / ID Card",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Auto-crop paper or 2-side NIC/License & attach here",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (!isPro) {
+                        Icon(
+                            imageVector = AppIcons.Lock,
+                            contentDescription = "Pro feature",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
             }
 
             Text(

@@ -17,6 +17,7 @@ import com.example.docviewer.data.ReadingPreferencesRepository
 import com.example.docviewer.data.ReadingSettings
 import com.example.docviewer.data.ReadingTheme
 import com.example.docviewer.data.RecentFilesRepository
+import com.example.docviewer.model.AttachedScanImage
 import com.example.docviewer.model.DocumentBookmark
 import com.example.docviewer.model.DocumentContent
 import com.example.docviewer.model.DocumentItem
@@ -30,6 +31,7 @@ import com.example.docviewer.model.SlideParagraph
 import com.example.docviewer.model.SpreadsheetSheet
 import com.example.docviewer.model.TextRun
 import com.example.docviewer.parser.DocumentLoader
+import com.example.docviewer.ui.scanner.ScanOutputResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -663,6 +665,10 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
             ExportAction.PPTX_TO_PDF -> PdfExportConverter.convertPptxToPdf(content as DocumentContent.Pptx, out)
             ExportAction.PPTX_TO_TXT -> DocumentWriters.writePlainText(content, out)
             ExportAction.SAVE_PPTX -> DocumentWriters.writePptx(content as DocumentContent.Pptx, out)
+            ExportAction.SAVE_PDF -> {
+                val pdf = content as DocumentContent.Pdf
+                File(pdf.cacheFilePath).inputStream().use { input -> input.copyTo(out) }
+            }
             ExportAction.PDF_SPLIT_RANGE -> {
                 val pdf = content as DocumentContent.Pdf
                 PdfExportConverter.extractPdfPageRange(pdf.cacheFilePath, pdfStartPage, pdfEndPage, out)
@@ -716,6 +722,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
                         ExportAction.SHEET_TO_XLSX,
                         ExportAction.SHEET_TO_XLS,
                         ExportAction.SAVE_PPTX,
+                        ExportAction.SAVE_PDF,
                     )
                 ) {
                     _viewerState.value = cur.copy(hasUnsavedEdits = false)
@@ -855,6 +862,192 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
                 _sharePayload.value = payload
             }.onFailure { err ->
                 _exportStatus.value = "Merge PDFs failed: ${err.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun saveScanAsPdfToUri(scan: ScanOutputResult, outputUri: Uri) {
+        val ctx = getApplication<Application>().applicationContext
+        _exportStatus.value = "Saving scanned PDF..."
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openOutputStream(outputUri)?.use { out ->
+                        PdfExportConverter.convertImageBytesToPdf(scan.pageJpegBytes, out)
+                    } ?: throw IllegalStateException("Could not open output file for writing.")
+                }
+            }
+            _exportStatus.value = if (res.isSuccess) {
+                "Scanned PDF saved successfully!"
+            } else {
+                "Failed to save scan PDF: ${res.exceptionOrNull()?.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun saveScanAsImageToUri(scan: ScanOutputResult, outputUri: Uri) {
+        val ctx = getApplication<Application>().applicationContext
+        _exportStatus.value = "Saving scanned image..."
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.contentResolver.openOutputStream(outputUri)?.use { out ->
+                        out.write(scan.primaryPngBytes)
+                        out.flush()
+                    } ?: throw IllegalStateException("Could not open output file for writing.")
+                }
+            }
+            _exportStatus.value = if (res.isSuccess) {
+                "Scanned image saved successfully!"
+            } else {
+                "Failed to save scan image: ${res.exceptionOrNull()?.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun shareScanAsPdf(scan: ScanOutputResult) {
+        val ctx = getApplication<Application>().applicationContext
+        _exportStatus.value = "Preparing scanned PDF to share..."
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val shareDir = prepareShareDir(ctx)
+                    val outFile = File(shareDir, "${scan.title}.pdf")
+                    FileOutputStream(outFile).use { out ->
+                        PdfExportConverter.convertImageBytesToPdf(scan.pageJpegBytes, out)
+                    }
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+                    ShareExportPayload(uri = uri, mimeType = "application/pdf", fileName = outFile.name)
+                }
+            }
+            res.onSuccess { payload ->
+                _exportStatus.value = null
+                _sharePayload.value = payload
+            }.onFailure { err ->
+                _exportStatus.value = "Share failed: ${err.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun shareScanAsImage(scan: ScanOutputResult) {
+        val ctx = getApplication<Application>().applicationContext
+        _exportStatus.value = "Preparing scanned image to share..."
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val shareDir = prepareShareDir(ctx)
+                    val outFile = File(shareDir, "${scan.title}.png")
+                    FileOutputStream(outFile).use { out ->
+                        out.write(scan.primaryPngBytes)
+                    }
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+                    ShareExportPayload(uri = uri, mimeType = "image/png", fileName = outFile.name)
+                }
+            }
+            res.onSuccess { payload ->
+                _exportStatus.value = null
+                _sharePayload.value = payload
+            }.onFailure { err ->
+                _exportStatus.value = "Share failed: ${err.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun attachScanToCurrentDocument(scan: ScanOutputResult) {
+        val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
+        val label = if (scan.isTwoSideIdCard) "ID Card (Front & Back)" else "Scanned Document"
+
+        when (val content = loaded.content) {
+            is DocumentContent.Docx -> {
+                recordUndoSnapshot(content, bucketKey = null)
+                val newBlocks = scan.pageJpegBytes.mapIndexed { idx, bytes ->
+                    DocxBlock.Image(
+                        bytes = bytes,
+                        description = if (scan.pageJpegBytes.size == 1) label else "$label — Page ${idx + 1}",
+                    )
+                }
+                _viewerState.value = loaded.copy(
+                    content = DocumentContent.Docx(content.blocks + newBlocks),
+                    hasUnsavedEdits = true,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty(),
+                )
+                _exportStatus.value = "Scan attached to Word document! Tap Save to keep a copy."
+            }
+
+            is DocumentContent.Pptx -> {
+                recordUndoSnapshot(content, bucketKey = null)
+                var nextIdx = content.slides.size + 1
+                val addedSlides = scan.pageJpegBytes.mapIndexed { idx, bytes ->
+                    PptxSlide(
+                        index = nextIdx++,
+                        title = if (scan.pageJpegBytes.size == 1) label else "$label (${idx + 1})",
+                        elements = listOf(SlideElement.Image(bytes = bytes)),
+                        notes = null,
+                    )
+                }
+                _viewerState.value = loaded.copy(
+                    content = DocumentContent.Pptx(content.slides + addedSlides),
+                    hasUnsavedEdits = true,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty(),
+                )
+                _exportStatus.value = "Scan attached as new slide(s)! Tap Save to keep a copy."
+            }
+
+            is DocumentContent.Spreadsheet -> {
+                recordUndoSnapshot(content, bucketKey = null)
+                val added = scan.pageJpegBytes.mapIndexed { idx, bytes ->
+                    AttachedScanImage(
+                        bytes = bytes,
+                        label = if (scan.pageJpegBytes.size == 1) label else "$label (${idx + 1})",
+                    )
+                }
+                _viewerState.value = loaded.copy(
+                    content = content.copy(attachedScans = content.attachedScans + added),
+                    hasUnsavedEdits = true,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty(),
+                )
+                _exportStatus.value = "Scan attached to spreadsheet! Export to PDF to include scan."
+            }
+
+            is DocumentContent.Pdf -> {
+                val ctx = getApplication<Application>().applicationContext
+                _exportStatus.value = "Attaching scan to PDF..."
+                viewModelScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val pdfCacheDir = File(ctx.cacheDir, "pdf_preview").apply { mkdirs() }
+                            val updatedFile = File.createTempFile("doc_attached_", ".pdf", pdfCacheDir)
+                            val newPageCount = FileOutputStream(updatedFile).use { out ->
+                                PdfExportConverter.appendImageBytesToPdf(
+                                    existingPdfPath = content.cacheFilePath,
+                                    extraImageBytes = scan.pageJpegBytes,
+                                    outputStream = out,
+                                )
+                            }
+                            updatedFile.absolutePath to newPageCount
+                        }
+                    }
+                    res.onSuccess { (newPath, newPageCount) ->
+                        val oldPath = activePdfCachePath
+                        activePdfCachePath = newPath
+                        if (oldPath != null && oldPath != newPath) {
+                            runCatching { File(oldPath).delete() }
+                        }
+                        val cur = _viewerState.value as? ViewerUiState.Loaded
+                        if (cur != null && cur.content is DocumentContent.Pdf) {
+                            _viewerState.value = cur.copy(
+                                content = DocumentContent.Pdf(cacheFilePath = newPath, pageCount = newPageCount),
+                                hasUnsavedEdits = true,
+                            )
+                        }
+                        _exportStatus.value = "Attached! PDF now has $newPageCount pages. Use Save PDF in Pro Tools."
+                    }.onFailure { err ->
+                        _exportStatus.value = "Could not attach scan to PDF: ${err.message ?: "unknown error"}"
+                    }
+                }
             }
         }
     }

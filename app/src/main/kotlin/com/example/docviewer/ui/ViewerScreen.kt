@@ -80,6 +80,8 @@ import com.example.docviewer.model.DocumentItem
 import com.example.docviewer.model.DocumentType
 import com.example.docviewer.model.DocxBlock
 import com.example.docviewer.model.SlideElement
+import com.example.docviewer.ui.scanner.DocumentScannerDialog
+import com.example.docviewer.ui.scanner.ScanOutputResult
 import com.example.docviewer.ui.viewers.DocumentSpeaker
 import com.example.docviewer.ui.viewers.DocxViewer
 import com.example.docviewer.ui.viewers.JumpTarget
@@ -134,6 +136,11 @@ fun ViewerScreen(
     onRedoEdit: () -> Unit,
     onExportToUri: (ExportAction, Uri, Int, Int, Int, Int, SignaturePayload?) -> Unit,
     onShareExport: (ExportAction, Int, Int, Int, Int, SignaturePayload?) -> Unit,
+    onSaveScanAsPdf: (ScanOutputResult, Uri) -> Unit,
+    onSaveScanAsImage: (ScanOutputResult, Uri) -> Unit,
+    onShareScanAsPdf: (ScanOutputResult) -> Unit,
+    onShareScanAsImage: (ScanOutputResult) -> Unit,
+    onAttachScanToDocument: (ScanOutputResult) -> Unit,
     onClose: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
@@ -161,6 +168,9 @@ fun ViewerScreen(
     var showPaywallSheet by remember { mutableStateOf(false) }
     var showPdfSplitDialog by remember { mutableStateOf(false) }
     var showPdfSignDialog by remember { mutableStateOf(false) }
+    var showScannerDialog by remember { mutableStateOf(false) }
+    var pendingScanToSave by remember { mutableStateOf<ScanOutputResult?>(null) }
+    var pendingScanSaveAsImage by remember { mutableStateOf(false) }
     var pendingExportAction by remember { mutableStateOf<ExportAction?>(null) }
     var pendingShareAfterSplit by remember { mutableStateOf(false) }
     var pendingPdfRange by remember { mutableStateOf(1 to 1) }
@@ -193,6 +203,17 @@ fun ViewerScreen(
     var currentLabel by remember(item?.uriString) { mutableStateOf("") }
     var jumpSeq by remember(item?.uriString) { mutableIntStateOf(0) }
     var jumpTarget by remember(item?.uriString) { mutableStateOf<JumpTarget?>(null) }
+
+    val createScanFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*"),
+    ) { outUri: Uri? ->
+        val scan = pendingScanToSave
+        val asImg = pendingScanSaveAsImage
+        pendingScanToSave = null
+        if (outUri != null && scan != null) {
+            if (asImg) onSaveScanAsImage(scan, outUri) else onSaveScanAsPdf(scan, outUri)
+        }
+    }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*"),
@@ -311,7 +332,7 @@ fun ViewerScreen(
             is DocumentContent.Spreadsheet -> {
                 if (loaded.item.type == DocumentType.XLS) ExportAction.SHEET_TO_XLS else ExportAction.SHEET_TO_XLSX
             }
-            is DocumentContent.Pdf -> return
+            is DocumentContent.Pdf -> ExportAction.SAVE_PDF
         }
         startExportFlow(action)
     }
@@ -788,6 +809,10 @@ fun ViewerScreen(
             hasUnsavedEdits = loadedState.hasUnsavedEdits,
             onSelectExport = { action -> startExportFlow(action) },
             onShareExport = { action -> startShareFlow(action) },
+            onOpenScannerToAttach = {
+                showProToolsSheet = false
+                showScannerDialog = true
+            },
             onOpenEditor = {
                 showProToolsSheet = false
                 isEditing = true
@@ -928,6 +953,43 @@ fun ViewerScreen(
                 )
             },
             onDismiss = { showPdfSignDialog = false },
+        )
+    }
+
+    if (showScannerDialog && loadedState != null) {
+        val targetLabel = when (loadedState.content) {
+            is DocumentContent.Pdf -> "Attach Scan as New PDF Page"
+            is DocumentContent.Docx -> "Attach Scan to Word Document"
+            is DocumentContent.Pptx -> "Attach Scan as New Slide"
+            is DocumentContent.Spreadsheet -> "Attach Scan to Spreadsheet"
+        }
+        DocumentScannerDialog(
+            attachTargetLabel = targetLabel,
+            onSaveAsPdf = { result ->
+                showScannerDialog = false
+                pendingScanToSave = result
+                pendingScanSaveAsImage = false
+                createScanFileLauncher.launch("${result.title}.pdf")
+            },
+            onSaveAsImage = { result ->
+                showScannerDialog = false
+                pendingScanToSave = result
+                pendingScanSaveAsImage = true
+                createScanFileLauncher.launch("${result.title}.png")
+            },
+            onShareAsPdf = { result ->
+                showScannerDialog = false
+                onShareScanAsPdf(result)
+            },
+            onShareAsImage = { result ->
+                showScannerDialog = false
+                onShareScanAsImage(result)
+            },
+            onAttachToDocument = { result ->
+                showScannerDialog = false
+                onAttachScanToDocument(result)
+            },
+            onDismiss = { showScannerDialog = false },
         )
     }
 }

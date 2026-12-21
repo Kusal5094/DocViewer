@@ -69,6 +69,7 @@ fun HomeScreen(
     appLanguage: AppLanguage,
     onSelectLanguage: (AppLanguage) -> Unit,
     onOpenPremium: () -> Unit,
+    onOpenScanner: () -> Unit,
     onPickImagesToPdf: () -> Unit,
     onPickMergePdfs: () -> Unit,
     onCreateNewDocument: (DocumentType, String) -> Unit,
@@ -198,36 +199,51 @@ fun HomeScreen(
                 OpenDocumentHeroCard(onPickFile = onPickFile)
             }
 
-            // Quick Pro Tools row: Images -> PDF, Merge PDFs, + New Blank Document
+            // Quick Pro Tools 2x2 grid: Scan Doc/ID, Images -> PDF, Merge PDFs, + New Blank Document
             item {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    HomeQuickToolCard(
-                        icon = AppIcons.Image,
-                        label = strings.imagesToPdf,
-                        accent = DocumentType.PDF.accentColor,
-                        locked = !isPro,
-                        onClick = { if (isPro) onPickImagesToPdf() else onOpenPremium() },
-                        modifier = Modifier.weight(1f),
-                    )
-                    HomeQuickToolCard(
-                        icon = AppIcons.MergePdf,
-                        label = strings.mergePdfs,
-                        accent = DocumentType.PPTX.accentColor,
-                        locked = !isPro,
-                        onClick = { if (isPro) onPickMergePdfs() else onOpenPremium() },
-                        modifier = Modifier.weight(1f),
-                    )
-                    HomeQuickToolCard(
-                        icon = AppIcons.Add,
-                        label = strings.newDoc,
-                        accent = DocumentType.DOCX.accentColor,
-                        locked = !isPro,
-                        onClick = { if (isPro) showCreateDocDialog = true else onOpenPremium() },
-                        modifier = Modifier.weight(1f),
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        HomeQuickToolCard(
+                            icon = AppIcons.DocumentScanner,
+                            label = strings.scanDocId,
+                            accent = Color(0xFF0284C7),
+                            locked = !isPro,
+                            onClick = { if (isPro) onOpenScanner() else onOpenPremium() },
+                            modifier = Modifier.weight(1f),
+                        )
+                        HomeQuickToolCard(
+                            icon = AppIcons.Image,
+                            label = strings.imagesToPdf,
+                            accent = DocumentType.PDF.accentColor,
+                            locked = !isPro,
+                            onClick = { if (isPro) onPickImagesToPdf() else onOpenPremium() },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        HomeQuickToolCard(
+                            icon = AppIcons.MergePdf,
+                            label = strings.mergePdfs,
+                            accent = DocumentType.PPTX.accentColor,
+                            locked = !isPro,
+                            onClick = { if (isPro) onPickMergePdfs() else onOpenPremium() },
+                            modifier = Modifier.weight(1f),
+                        )
+                        HomeQuickToolCard(
+                            icon = AppIcons.Add,
+                            label = strings.newDoc,
+                            accent = DocumentType.DOCX.accentColor,
+                            locked = !isPro,
+                            onClick = { if (isPro) showCreateDocDialog = true else onOpenPremium() },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 

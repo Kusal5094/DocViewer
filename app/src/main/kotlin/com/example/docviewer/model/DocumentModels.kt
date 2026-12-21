@@ -217,6 +217,23 @@ data class PptxSlide(
     val notes: String? = null,
 )
 
+data class AttachedScanImage(
+    val bytes: ByteArray,
+    val label: String,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is AttachedScanImage) return false
+        return bytes.contentEquals(other.bytes) && label == other.label
+    }
+
+    override fun hashCode(): Int {
+        var result = bytes.contentHashCode()
+        result = 31 * result + label.hashCode()
+        return result
+    }
+}
+
 sealed interface DocumentContent {
     data class Pdf(
         val cacheFilePath: String,
@@ -229,6 +246,7 @@ sealed interface DocumentContent {
 
     data class Spreadsheet(
         val sheets: List<SpreadsheetSheet>,
+        val attachedScans: List<AttachedScanImage> = emptyList(),
     ) : DocumentContent
 
     data class Pptx(

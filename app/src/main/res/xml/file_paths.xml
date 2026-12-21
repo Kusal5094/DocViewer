@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="pdf_preview" path="pdf_preview/" />
     <cache-path name="shared_exports" path="shared_exports/" />
+    <cache-path name="scanner_captures" path="scanner_captures/" />
 </paths>

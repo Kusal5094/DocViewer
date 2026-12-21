@@ -14,12 +14,12 @@
 
 Anyone can download and install the ready-to-use APK directly on an Android device:
 
-- **Direct APK Download**: [**Download DocViewer v1.3.0 (`DocViewer-v1.3.0.apk`, ~1.9 MB)**](releases/DocViewer-v1.3.0.apk?raw=true)
+- **Direct APK Download**: [**Download DocViewer v1.4.0 (`DocViewer-v1.4.0.apk`, ~2.0 MB)**](releases/DocViewer-v1.4.0.apk?raw=true)
 - **Website & Privacy Policy**: [DocViewer Homepage](https://kusal5094.github.io/DocViewer/) • [Privacy Policy](https://kusal5094.github.io/DocViewer/privacy-policy.html) • [Security Policy](SECURITY.md)
 - **Releases Page**: Check the [GitHub Releases](../../releases) tab for tagged builds.
 
 ### Installation Steps
-1. Tap the download link above on your Android phone to download `DocViewer-v1.3.0.apk`.
+1. Tap the download link above on your Android phone to download `DocViewer-v1.4.0.apk`.
 2. Open the downloaded file from your Notifications or Files app.
 3. If prompted, allow **Install unknown apps** for your browser or file manager, then tap **Install**.
 
@@ -35,7 +35,11 @@ Anyone can download and install the ready-to-use APK directly on an Android devi
 | **Excel** (`.xlsx` & `.xls`) | Multi-sheet tabs, Excel serial date formatting (`xl/styles.xml`), legacy Excel 97–2003 BIFF8/BIFF5 `.xls` support (plus SpreadsheetML XML and HTML-table `.xls` exports), **two-finger focal pinch-to-zoom**, **Lock/Freeze Row & Column panes** (Row 1, Col A, or any tapped row/column), auto-sized columns, **1-tap clickable links**, search filtering, fast **Top/Bottom** buttons, and tap-to-inspect cell bar with **Copy** and **Read Aloud**. |
 | **PowerPoint** (`.pptx`) | Fit-to-screen swipeable slide deck (`HorizontalPager`) preserving presentation order, slide titles, formatted bullets, aligned tables, native `<c:chart>` extraction, zoom-scaling embedded chart images, speaker notes, **1-tap clickable links**, **two-finger focal pinch-to-zoom**, fast **Top/Bottom** buttons, **Read Aloud** per slide, slide picker dialog, and cross-slide search jump. |
 
-### DocViewer Pro (Paid Features — 100% Offline Edit, Sign & Convert)
+### DocViewer Pro (Paid Features — 100% Offline Scan, Edit, Sign & Convert)
+- **Smart Document & 2-Side ID Card / Driving License Scanner**:
+  - Automatically detects document/card edges and performs hardware-accelerated **perspective crop** with draggable corner handles and **Original / Magic Color / B&W Scan** filters.
+  - Dedicated **2-Side ID Card / Driving License** mode captures **Front + Back** and composes them cleanly onto one print-ready A4 copy (ISO ID-1 ratio).
+  - **Save as PDF / PNG**, **1-Tap Share**, or **Attach directly** to your currently open **PDF, Word (`.docx`), PowerPoint (`.pptx`), or Excel (`.xlsx`/`.xls`)** document!
 - **Create New Documents**: Create brand-new **Word (`.docx`)**, **Excel (`.xlsx`)**, or **PowerPoint (`.pptx`)** files right from the Home screen.
 - **Live Inline Editing + Undo/Redo**: Edit Word paragraphs, headings, bullets, and **table cells**, Excel cells & rows, and PowerPoint titles, bullets, speaker notes, and **slide tables**—with **Undo/Redo** and unsaved-changes protection.
 - **PDF Sign, Merge & Images-to-PDF**:
@@ -79,7 +83,7 @@ DocViewer/
 ├── docs/
 │   └── privacy-policy.html            # Play Store Privacy Policy (GitHub Pages ready)
 ├── releases/
-│   └── DocViewer-v1.3.0.apk           # Ready-to-install signed Android APK
+│   └── DocViewer-v1.4.0.apk           # Ready-to-install signed Android APK
 ├── PLAY_STORE_RELEASE.md              # Step-by-step Play Store signing & launch guide
 ├── app/
 │   ├── proguard-rules.pro
@@ -151,8 +155,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 Push a version tag to automatically build and publish an official GitHub Release with the APK attached:
 
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 ## License

@@ -258,6 +258,30 @@ object PdfExportConverter {
                 val emptyPage = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
                 emptyPage.canvas.drawText("(Empty Spreadsheet)", margin, margin + 20f, titlePaint)
                 pdf.finishPage(emptyPage)
+                pageNum = 1
+            }
+
+            // Append any scanned documents / ID cards attached to this spreadsheet
+            for (scan in content.attachedScans) {
+                val bmp = decodeDownsampledBitmap(scan.bytes, maxDim = 1800) ?: continue
+                try {
+                    val landscape = bmp.width > bmp.height
+                    val pW = if (landscape) A4_H else A4_W
+                    val pH = if (landscape) A4_W else A4_H
+                    val pad = 28f
+                    val scale = minOf((pW - pad * 2) / bmp.width.coerceAtLeast(1), (pH - pad * 2) / bmp.height.coerceAtLeast(1))
+                    val drawW = (bmp.width * scale).toInt().coerceAtLeast(1)
+                    val drawH = (bmp.height * scale).toInt().coerceAtLeast(1)
+                    val left = ((pW - drawW) / 2f).toInt()
+                    val top = ((pH - drawH) / 2f).toInt()
+                    pageNum++
+                    val scanPage = pdf.startPage(PdfDocument.PageInfo.Builder(pW, pH, pageNum).create())
+                    scanPage.canvas.drawColor(Color.WHITE)
+                    scanPage.canvas.drawBitmap(bmp, null, Rect(left, top, left + drawW, top + drawH), null)
+                    pdf.finishPage(scanPage)
+                } finally {
+                    bmp.recycle()
+                }
             }
             pdf.writeTo(outputStream)
         } finally {
@@ -633,6 +657,114 @@ object PdfExportConverter {
                 }
             }
             outPdf.writeTo(outputStream)
+        } finally {
+            outPdf.close()
+        }
+    }
+
+    /**
+     * Converts raw scanned JPEG/PNG byte arrays into a clean multi-page A4 PDF.
+     */
+    fun convertImageBytesToPdf(
+        imageByteList: List<ByteArray>,
+        outputStream: OutputStream,
+    ) {
+        require(imageByteList.isNotEmpty()) { "No scanned pages to save." }
+        val pdf = PdfDocument()
+        try {
+            var pageNum = 0
+            for (bytes in imageByteList) {
+                val bmp = decodeDownsampledBitmap(bytes, maxDim = 1800) ?: continue
+                try {
+                    val landscape = bmp.width > bmp.height
+                    val pageW = if (landscape) A4_H else A4_W
+                    val pageH = if (landscape) A4_W else A4_H
+                    val pad = 24f
+                    val scale = minOf((pageW - pad * 2) / bmp.width.coerceAtLeast(1), (pageH - pad * 2) / bmp.height.coerceAtLeast(1))
+                    val drawW = (bmp.width * scale).toInt().coerceAtLeast(1)
+                    val drawH = (bmp.height * scale).toInt().coerceAtLeast(1)
+                    val left = ((pageW - drawW) / 2f).toInt()
+                    val top = ((pageH - drawH) / 2f).toInt()
+                    pageNum++
+                    val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                    page.canvas.drawColor(Color.WHITE)
+                    page.canvas.drawBitmap(bmp, null, Rect(left, top, left + drawW, top + drawH), null)
+                    pdf.finishPage(page)
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            if (pageNum == 0) {
+                throw IllegalArgumentException("Could not decode scanned images.")
+            }
+            pdf.writeTo(outputStream)
+        } finally {
+            pdf.close()
+        }
+    }
+
+    /**
+     * Copies every page from an existing PDF and appends 1+ scanned images as new PDF pages.
+     * Returns the new total page count.
+     */
+    fun appendImageBytesToPdf(
+        existingPdfPath: String,
+        extraImageBytes: List<ByteArray>,
+        outputStream: OutputStream,
+    ): Int {
+        require(extraImageBytes.isNotEmpty()) { "No scanned pages to attach." }
+        val outPdf = PdfDocument()
+        var outPageNum = 0
+        try {
+            ParcelFileDescriptor.open(File(existingPdfPath), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    for (idx in 0 until renderer.pageCount) {
+                        renderer.openPage(idx).use { srcPage ->
+                            val w = srcPage.width.coerceAtLeast(1)
+                            val h = srcPage.height.coerceAtLeast(1)
+                            val scale = minOf(2f, 2000f / maxOf(w, h).toFloat()).coerceAtLeast(0.5f)
+                            val bmpW = (w * scale).toInt().coerceAtLeast(1)
+                            val bmpH = (h * scale).toInt().coerceAtLeast(1)
+                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                            try {
+                                bmp.eraseColor(Color.WHITE)
+                                srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                outPageNum++
+                                val dstPage = outPdf.startPage(PdfDocument.PageInfo.Builder(w, h, outPageNum).create())
+                                dstPage.canvas.drawBitmap(bmp, null, Rect(0, 0, w, h), null)
+                                outPdf.finishPage(dstPage)
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (bytes in extraImageBytes) {
+                val bmp = decodeDownsampledBitmap(bytes, maxDim = 1800) ?: continue
+                try {
+                    val landscape = bmp.width > bmp.height
+                    val pageW = if (landscape) A4_H else A4_W
+                    val pageH = if (landscape) A4_W else A4_H
+                    val pad = 24f
+                    val scale = minOf((pageW - pad * 2) / bmp.width.coerceAtLeast(1), (pageH - pad * 2) / bmp.height.coerceAtLeast(1))
+                    val drawW = (bmp.width * scale).toInt().coerceAtLeast(1)
+                    val drawH = (bmp.height * scale).toInt().coerceAtLeast(1)
+                    val left = ((pageW - drawW) / 2f).toInt()
+                    val top = ((pageH - drawH) / 2f).toInt()
+                    outPageNum++
+                    val dstPage = outPdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, outPageNum).create())
+                    dstPage.canvas.drawColor(Color.WHITE)
+                    dstPage.canvas.drawBitmap(bmp, null, Rect(left, top, left + drawW, top + drawH), null)
+                    outPdf.finishPage(dstPage)
+                } finally {
+                    bmp.recycle()
+                }
+            }
+
+            outPdf.writeTo(outputStream)
+            return outPageNum
         } finally {
             outPdf.close()
         }
