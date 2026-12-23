@@ -39,6 +39,29 @@ data class SignaturePayload(
     val position: SignaturePosition = SignaturePosition.BOTTOM_RIGHT,
 )
 
+data class PdfPageEditSpec(
+    val sourcePageIndex0Based: Int,
+    val rotationDegrees: Int = 0, // normalized 0, 90, 180, 270
+)
+
+enum class TextAnnotationPosition(val label: String) {
+    TOP_LEFT("Top Left"),
+    TOP_RIGHT("Top Right"),
+    CENTER("Center"),
+    BOTTOM_LEFT("Bottom Left"),
+    BOTTOM_CENTER("Bottom Center"),
+    BOTTOM_RIGHT("Bottom Right"),
+}
+
+data class TextAnnotationPayload(
+    val pageIndex0Based: Int,
+    val text: String,
+    val textColorArgb: Int,
+    val fontSizePt: Float = 16f,
+    val position: TextAnnotationPosition = TextAnnotationPosition.BOTTOM_RIGHT,
+    val showBox: Boolean = false,
+)
+
 /**
  * 100% offline Android PDF conversion & PDF page export engine using
  * native android.graphics.pdf.PdfDocument and PdfRenderer.
@@ -811,5 +834,186 @@ object PdfExportConverter {
         } finally {
             outPdf.close()
         }
+    }
+
+    /**
+     * Rebuilds a PDF using an explicit ordered list of source pages and clockwise rotations
+     * (supports rotating, reordering, and deleting pages completely offline).
+     */
+    fun organizePdfPages(
+        existingPdfPath: String,
+        specs: List<PdfPageEditSpec>,
+        outputStream: OutputStream,
+    ) {
+        require(specs.isNotEmpty()) { "At least one page is required." }
+        val outPdf = PdfDocument()
+        try {
+            ParcelFileDescriptor.open(File(existingPdfPath), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    val pageCount = renderer.pageCount
+                    if (pageCount <= 0) throw IllegalArgumentException("Source PDF has no pages.")
+                    val maxDim = renderMaxDimForPageCount(specs.size)
+                    var outNum = 0
+
+                    for (spec in specs) {
+                        if (spec.sourcePageIndex0Based !in 0 until pageCount) continue
+                        val rot = ((spec.rotationDegrees % 360) + 360) % 360
+                        val swap = rot == 90 || rot == 270
+                        renderer.openPage(spec.sourcePageIndex0Based).use { srcPage ->
+                            val srcW = srcPage.width.coerceAtLeast(1)
+                            val srcH = srcPage.height.coerceAtLeast(1)
+                            val scale = minOf(2f, maxDim / maxOf(srcW, srcH).toFloat()).coerceAtLeast(0.05f)
+                            val bmpW = (srcW * scale).toInt().coerceAtLeast(1)
+                            val bmpH = (srcH * scale).toInt().coerceAtLeast(1)
+                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                            try {
+                                bmp.eraseColor(Color.WHITE)
+                                srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                val outW = if (swap) srcH else srcW
+                                val outH = if (swap) srcW else srcH
+                                outNum++
+                                val dstPage = outPdf.startPage(PdfDocument.PageInfo.Builder(outW, outH, outNum).create())
+                                val canvas = dstPage.canvas
+                                canvas.drawColor(Color.WHITE)
+                                canvas.save()
+                                when (rot) {
+                                    90 -> {
+                                        canvas.translate(outW.toFloat(), 0f)
+                                        canvas.rotate(90f)
+                                    }
+                                    180 -> {
+                                        canvas.translate(outW.toFloat(), outH.toFloat())
+                                        canvas.rotate(180f)
+                                    }
+                                    270 -> {
+                                        canvas.translate(0f, outH.toFloat())
+                                        canvas.rotate(270f)
+                                    }
+                                }
+                                canvas.drawBitmap(bmp, null, Rect(0, 0, srcW, srcH), null)
+                                canvas.restore()
+                                outPdf.finishPage(dstPage)
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                    }
+                    if (outNum == 0) throw IllegalArgumentException("No valid pages selected.")
+                }
+            }
+            outPdf.writeTo(outputStream)
+        } finally {
+            outPdf.close()
+        }
+    }
+
+    /**
+     * Stamps typed text, date, or verification badges onto a chosen PDF page offline.
+     */
+    fun annotatePdfWithText(
+        existingPdfPath: String,
+        annotation: TextAnnotationPayload,
+        outputStream: OutputStream,
+    ) {
+        val cleanText = annotation.text.trim()
+        require(cleanText.isNotEmpty()) { "Annotation text cannot be empty." }
+        val outPdf = PdfDocument()
+        try {
+            ParcelFileDescriptor.open(File(existingPdfPath), ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    val pageCount = renderer.pageCount
+                    if (pageCount <= 0) throw IllegalArgumentException("Source PDF has no pages.")
+                    val targetIdx = annotation.pageIndex0Based.coerceIn(0, pageCount - 1)
+                    val maxDim = renderMaxDimForPageCount(pageCount)
+
+                    for (idx in 0 until pageCount) {
+                        renderer.openPage(idx).use { srcPage ->
+                            val w = srcPage.width.coerceAtLeast(1)
+                            val h = srcPage.height.coerceAtLeast(1)
+                            val scale = minOf(2f, maxDim / maxOf(w, h).toFloat()).coerceAtLeast(0.05f)
+                            val bmpW = (w * scale).toInt().coerceAtLeast(1)
+                            val bmpH = (h * scale).toInt().coerceAtLeast(1)
+                            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                            try {
+                                bmp.eraseColor(Color.WHITE)
+                                srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                                val dstPage = outPdf.startPage(PdfDocument.PageInfo.Builder(w, h, idx + 1).create())
+                                val canvas = dstPage.canvas
+                                canvas.drawBitmap(bmp, null, Rect(0, 0, w, h), null)
+                                if (idx == targetIdx) {
+                                    drawTextAnnotation(canvas, w.toFloat(), h.toFloat(), annotation.copy(text = cleanText))
+                                }
+                                outPdf.finishPage(dstPage)
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                    }
+                }
+            }
+            outPdf.writeTo(outputStream)
+        } finally {
+            outPdf.close()
+        }
+    }
+
+    private fun drawTextAnnotation(
+        canvas: Canvas,
+        pageW: Float,
+        pageH: Float,
+        annotation: TextAnnotationPayload,
+    ) {
+        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = annotation.textColorArgb
+            textSize = annotation.fontSizePt.coerceIn(10f, 36f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val maxBoxW = (pageW * 0.62f).toInt().coerceAtLeast(120)
+        val lines = annotation.text.lines()
+        val measuredMaxW = lines.maxOfOrNull { textPaint.measureText(it) } ?: 60f
+        val layoutW = measuredMaxW.toInt().coerceIn(40, maxBoxW)
+        val layout = StaticLayout.Builder
+            .obtain(annotation.text, 0, annotation.text.length, textPaint, layoutW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(2f, 1.1f)
+            .build()
+
+        val padH = if (annotation.showBox) 12f else 4f
+        val padV = if (annotation.showBox) 8f else 4f
+        val boxW = layout.width + padH * 2f
+        val boxH = layout.height + padV * 2f
+        val edgeMargin = 28f
+
+        val left = when (annotation.position) {
+            TextAnnotationPosition.TOP_LEFT, TextAnnotationPosition.BOTTOM_LEFT -> edgeMargin
+            TextAnnotationPosition.TOP_RIGHT, TextAnnotationPosition.BOTTOM_RIGHT -> (pageW - boxW - edgeMargin).coerceAtLeast(edgeMargin)
+            TextAnnotationPosition.CENTER, TextAnnotationPosition.BOTTOM_CENTER -> ((pageW - boxW) / 2f).coerceAtLeast(edgeMargin)
+        }
+        val top = when (annotation.position) {
+            TextAnnotationPosition.TOP_LEFT, TextAnnotationPosition.TOP_RIGHT -> edgeMargin
+            TextAnnotationPosition.CENTER -> ((pageH - boxH) / 2f).coerceAtLeast(edgeMargin)
+            TextAnnotationPosition.BOTTOM_LEFT, TextAnnotationPosition.BOTTOM_CENTER, TextAnnotationPosition.BOTTOM_RIGHT ->
+                (pageH - boxH - edgeMargin).coerceAtLeast(edgeMargin)
+        }
+
+        if (annotation.showBox) {
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(235, 255, 255, 255)
+                style = Paint.Style.FILL
+            }
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = annotation.textColorArgb
+                style = Paint.Style.STROKE
+                strokeWidth = 2.2f
+            }
+            val rect = android.graphics.RectF(left, top, left + boxW, top + boxH)
+            canvas.drawRoundRect(rect, 6f, 6f, bgPaint)
+            canvas.drawRoundRect(rect, 6f, 6f, borderPaint)
+        }
+
+        canvas.save()
+        canvas.translate(left + padH, top + padV)
+        layout.draw(canvas)
+        canvas.restore()
     }
 }

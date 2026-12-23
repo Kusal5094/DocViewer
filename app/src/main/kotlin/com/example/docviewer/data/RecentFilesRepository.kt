@@ -71,7 +71,7 @@ class RecentFilesRepository(private val context: Context) {
         }
         val type = DocumentType.detect(resolvedName, mimeType)
 
-        val existingStarred = _recentFiles.value.firstOrNull { it.uriString == uri.toString() }?.isStarred ?: false
+        val existing = _recentFiles.value.firstOrNull { it.uriString == uri.toString() }
 
         return DocumentItem(
             uriString = uri.toString(),
@@ -79,19 +79,23 @@ class RecentFilesRepository(private val context: Context) {
             type = type,
             sizeBytes = sizeBytes,
             lastOpenedMillis = System.currentTimeMillis(),
-            isStarred = existingStarred,
+            isStarred = existing?.isStarred ?: false,
+            tag = existing?.tag.orEmpty(),
         )
     }
 
     fun recordOpened(item: DocumentItem) {
         val current = _recentFiles.value.toMutableList()
-        val existingStarred = current.firstOrNull { it.uriString == item.uriString }?.isStarred ?: item.isStarred
+        val existing = current.firstOrNull { it.uriString == item.uriString }
+        val existingStarred = existing?.isStarred ?: item.isStarred
+        val existingTag = existing?.tag?.ifBlank { item.tag } ?: item.tag
         current.removeAll { it.uriString == item.uriString }
         current.add(
             0,
             item.copy(
                 lastOpenedMillis = System.currentTimeMillis(),
                 isStarred = existingStarred,
+                tag = existingTag,
             ),
         )
         // Always keep all starred documents, plus up to MAX_RECENTS non-starred recent files
@@ -119,6 +123,15 @@ class RecentFilesRepository(private val context: Context) {
 
     fun isStarred(uriString: String): Boolean =
         _recentFiles.value.firstOrNull { it.uriString == uriString }?.isStarred == true
+
+    fun setTag(uriString: String, tag: String) {
+        val clean = tag.trim()
+        val updated = _recentFiles.value.map { item ->
+            if (item.uriString == uriString) item.copy(tag = clean) else item
+        }
+        _recentFiles.value = updated
+        saveToPrefs(updated)
+    }
 
     fun removeRecent(uriString: String) {
         val updated = _recentFiles.value.filterNot { it.uriString == uriString }
@@ -149,6 +162,7 @@ class RecentFilesRepository(private val context: Context) {
                         sizeBytes = obj.optLong("size", -1L),
                         lastOpenedMillis = obj.optLong("lastOpened", 0L),
                         isStarred = obj.optBoolean("starred", false),
+                        tag = obj.optString("tag", ""),
                     )
                 )
             }
@@ -169,6 +183,7 @@ class RecentFilesRepository(private val context: Context) {
                     put("size", item.sizeBytes)
                     put("lastOpened", item.lastOpenedMillis)
                     put("starred", item.isStarred)
+                    put("tag", item.tag)
                 }
             )
         }

@@ -298,7 +298,7 @@ fun DonationSheet(
                 }
             }
 
-            // Always show open-source GitHub link
+            // Always show open-source GitHub & manual update check links
             OutlinedButton(
                 onClick = { openSafeUrl(GitHubUrl) },
                 shape = RoundedCornerShape(12.dp),
@@ -307,6 +307,13 @@ fun DonationSheet(
                 Icon(AppIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.size(8.dp))
                 Text("Star or Inspect Source on GitHub")
+            }
+
+            TextButton(
+                onClick = { openSafeUrl("$GitHubUrl/releases/latest") },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                Text("Check for Updates (Current: v${com.example.docviewer.BuildConfig.VERSION_NAME})")
             }
 
             TextButton(

@@ -73,7 +73,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.docviewer.converter.PdfPageEditSpec
 import com.example.docviewer.converter.SignaturePayload
+import com.example.docviewer.converter.TextAnnotationPayload
 import com.example.docviewer.data.ReadingSettings
 import com.example.docviewer.data.ReadingTheme
 import com.example.docviewer.model.DocumentBookmark
@@ -87,7 +89,9 @@ import com.example.docviewer.ui.scanner.ScanOutputResult
 import com.example.docviewer.ui.viewers.DocumentSpeaker
 import com.example.docviewer.ui.viewers.DocxViewer
 import com.example.docviewer.ui.viewers.JumpTarget
+import com.example.docviewer.ui.viewers.PdfPageOrganizerDialog
 import com.example.docviewer.ui.viewers.PdfSignatureDialog
+import com.example.docviewer.ui.viewers.PdfTextAnnotationDialog
 import com.example.docviewer.ui.viewers.PdfViewer
 import com.example.docviewer.ui.viewers.PptxViewer
 import com.example.docviewer.ui.viewers.XlsxViewer
@@ -127,6 +131,10 @@ fun ViewerScreen(
     onRedoEdit: () -> Unit,
     onExportToUri: (ExportAction, Uri, Int, Int, Int, Int, SignaturePayload?) -> Unit,
     onShareExport: (ExportAction, Int, Int, Int, Int, SignaturePayload?) -> Unit,
+    onOrganizePdfToUri: (List<PdfPageEditSpec>, Uri) -> Unit,
+    onShareOrganizedPdf: (List<PdfPageEditSpec>) -> Unit,
+    onAnnotatePdfToUri: (TextAnnotationPayload, Uri) -> Unit,
+    onShareAnnotatedPdf: (TextAnnotationPayload) -> Unit,
     onSaveScanAsPdf: (ScanOutputResult, Uri) -> Unit,
     onSaveScanAsImage: (ScanOutputResult, Uri) -> Unit,
     onShareScanAsPdf: (ScanOutputResult) -> Unit,
@@ -159,6 +167,10 @@ fun ViewerScreen(
     var showProToolsSheet by remember { mutableStateOf(false) }
     var showPdfSplitDialog by remember { mutableStateOf(false) }
     var showPdfSignDialog by remember { mutableStateOf(false) }
+    var showPdfOrganizeDialog by remember { mutableStateOf(false) }
+    var showPdfTextDialog by remember { mutableStateOf(false) }
+    var pendingOrganizeSpecs by remember { mutableStateOf<List<PdfPageEditSpec>?>(null) }
+    var pendingTextAnnotation by remember { mutableStateOf<TextAnnotationPayload?>(null) }
     var showScannerDialog by rememberSaveable(item?.uriString) { mutableStateOf(false) }
     var pendingScanToSave by remember { mutableStateOf<ScanOutputResult?>(null) }
     var pendingScanSaveAsImage by remember { mutableStateOf(false) }
@@ -227,8 +239,38 @@ fun ViewerScreen(
         }
     }
 
+    val organizePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { outUri: Uri? ->
+        val specs = pendingOrganizeSpecs
+        pendingOrganizeSpecs = null
+        if (outUri != null && !specs.isNullOrEmpty()) {
+            onOrganizePdfToUri(specs, outUri)
+        }
+    }
+
+    val annotatePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { outUri: Uri? ->
+        val ann = pendingTextAnnotation
+        pendingTextAnnotation = null
+        if (outUri != null && ann != null) {
+            onAnnotatePdfToUri(ann, outUri)
+        }
+    }
+
     fun startExportFlow(action: ExportAction) {
         val baseName = (item?.displayName ?: "Document").substringBeforeLast('.')
+        if (action == ExportAction.PDF_ORGANIZE_PAGES) {
+            showProToolsSheet = false
+            showPdfOrganizeDialog = true
+            return
+        }
+        if (action == ExportAction.PDF_ADD_TEXT) {
+            showProToolsSheet = false
+            showPdfTextDialog = true
+            return
+        }
         if (action == ExportAction.PDF_SPLIT_RANGE) {
             pendingShareAfterSplit = false
             showProToolsSheet = false
@@ -246,6 +288,16 @@ fun ViewerScreen(
     }
 
     fun startShareFlow(action: ExportAction) {
+        if (action == ExportAction.PDF_ORGANIZE_PAGES) {
+            showProToolsSheet = false
+            showPdfOrganizeDialog = true
+            return
+        }
+        if (action == ExportAction.PDF_ADD_TEXT) {
+            showProToolsSheet = false
+            showPdfTextDialog = true
+            return
+        }
         if (action == ExportAction.PDF_SPLIT_RANGE) {
             pendingShareAfterSplit = true
             showProToolsSheet = false
@@ -899,6 +951,42 @@ fun ViewerScreen(
                 }
             },
             onDismiss = { showPdfSplitDialog = false },
+        )
+    }
+
+    if (showPdfOrganizeDialog && loadedState?.content is DocumentContent.Pdf) {
+        PdfPageOrganizerDialog(
+            cacheFilePath = loadedState.content.cacheFilePath,
+            pageCount = loadedState.content.pageCount,
+            onConfirmSave = { specs ->
+                showPdfOrganizeDialog = false
+                pendingOrganizeSpecs = specs
+                val baseName = (item?.displayName ?: "Document").substringBeforeLast('.')
+                organizePdfLauncher.launch("${baseName}_organized.pdf")
+            },
+            onConfirmShare = { specs ->
+                showPdfOrganizeDialog = false
+                onShareOrganizedPdf(specs)
+            },
+            onDismiss = { showPdfOrganizeDialog = false },
+        )
+    }
+
+    if (showPdfTextDialog && loadedState?.content is DocumentContent.Pdf) {
+        PdfTextAnnotationDialog(
+            pageCount = loadedState.content.pageCount,
+            currentPage1Based = currentPrimary + 1,
+            onConfirmSave = { payload ->
+                showPdfTextDialog = false
+                pendingTextAnnotation = payload
+                val baseName = (item?.displayName ?: "Document").substringBeforeLast('.')
+                annotatePdfLauncher.launch("${baseName}_stamped.pdf")
+            },
+            onConfirmShare = { payload ->
+                showPdfTextDialog = false
+                onShareAnnotatedPdf(payload)
+            },
+            onDismiss = { showPdfTextDialog = false },
         )
     }
 

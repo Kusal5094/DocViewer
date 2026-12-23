@@ -213,6 +213,7 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
             onPickFile = { openDocumentLauncher.launch(DocumentType.pickerMimeTypes) },
             onOpenRecent = viewModel::openRecent,
             onToggleStar = viewModel::toggleStar,
+            onSetTag = viewModel::setDocumentTag,
             onRemoveRecent = viewModel::removeRecent,
             onClearRecents = viewModel::clearRecents,
         )
@@ -338,6 +339,10 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
             onRedoEdit = viewModel::redoEdit,
             onExportToUri = viewModel::exportDocumentToUri,
             onShareExport = viewModel::shareExportedDocument,
+            onOrganizePdfToUri = viewModel::organizePdfToUri,
+            onShareOrganizedPdf = viewModel::shareOrganizedPdf,
+            onAnnotatePdfToUri = viewModel::annotatePdfToUri,
+            onShareAnnotatedPdf = viewModel::shareAnnotatedPdf,
             onSaveScanAsPdf = viewModel::saveScanAsPdfToUri,
             onSaveScanAsImage = viewModel::saveScanAsImageToUri,
             onShareScanAsPdf = viewModel::shareScanAsPdf,

@@ -7,7 +7,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.docviewer.converter.DocumentWriters
 import com.example.docviewer.converter.PdfExportConverter
+import com.example.docviewer.converter.PdfPageEditSpec
 import com.example.docviewer.converter.SignaturePayload
+import com.example.docviewer.converter.TextAnnotationPayload
 import com.example.docviewer.data.AppLanguage
 import com.example.docviewer.data.DocumentProgressRepository
 import com.example.docviewer.data.ReadingPreferencesRepository
@@ -358,6 +360,14 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         val loaded = _viewerState.value as? ViewerUiState.Loaded
         if (loaded != null && loaded.item.uriString == uriString) {
             _viewerState.value = loaded.copy(item = loaded.item.copy(isStarred = newStarred))
+        }
+    }
+
+    fun setDocumentTag(uriString: String, tag: String) {
+        recentRepo.setTag(uriString, tag)
+        val loaded = _viewerState.value as? ViewerUiState.Loaded
+        if (loaded != null && loaded.item.uriString == uriString) {
+            _viewerState.value = loaded.copy(item = loaded.item.copy(tag = tag.trim()))
         }
     }
 
@@ -726,6 +736,109 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
                 val pdf = content as DocumentContent.Pdf
                 val sig = signature ?: throw IllegalStateException("Signature is missing.")
                 PdfExportConverter.signPdfPage(pdf.cacheFilePath, sig, out)
+            }
+            ExportAction.PDF_ORGANIZE_PAGES, ExportAction.PDF_ADD_TEXT -> {
+                throw IllegalStateException("Use dedicated PDF tool flow.")
+            }
+        }
+    }
+
+    fun organizePdfToUri(specs: List<PdfPageEditSpec>, outputUri: Uri) {
+        val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
+        val pdf = loaded.content as? DocumentContent.Pdf ?: return
+        val ctx = getApplication<Application>().applicationContext
+        _exportStatus.value = "Organizing PDF pages..."
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    openOutputStreamTruncated(ctx, outputUri).use { out ->
+                        PdfExportConverter.organizePdfPages(pdf.cacheFilePath, specs, out)
+                    }
+                }
+            }
+            _exportStatus.value = if (res.isSuccess) {
+                "Organized PDF saved successfully!"
+            } else {
+                "Organize PDF failed: ${res.exceptionOrNull()?.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun shareOrganizedPdf(specs: List<PdfPageEditSpec>) {
+        val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
+        val pdf = loaded.content as? DocumentContent.Pdf ?: return
+        val ctx = getApplication<Application>().applicationContext
+        _exportStatus.value = "Preparing organized PDF to share..."
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val shareDir = prepareShareDir(ctx)
+                    val baseName = loaded.item.displayName.substringBeforeLast('.')
+                        .replace(Regex("""[^A-Za-z0-9._ -]"""), "_")
+                        .ifBlank { "Document" }
+                    val outFile = File(shareDir, "${baseName}_organized_${System.currentTimeMillis() % 100000}.pdf")
+                    FileOutputStream(outFile).use { out ->
+                        PdfExportConverter.organizePdfPages(pdf.cacheFilePath, specs, out)
+                    }
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+                    ShareExportPayload(uri = uri, mimeType = "application/pdf", fileName = outFile.name)
+                }
+            }
+            res.onSuccess { payload ->
+                _exportStatus.value = null
+                _sharePayload.value = payload
+            }.onFailure { err ->
+                _exportStatus.value = "Share failed: ${err.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun annotatePdfToUri(annotation: TextAnnotationPayload, outputUri: Uri) {
+        val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
+        val pdf = loaded.content as? DocumentContent.Pdf ?: return
+        val ctx = getApplication<Application>().applicationContext
+        _exportStatus.value = "Applying PDF stamp..."
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    openOutputStreamTruncated(ctx, outputUri).use { out ->
+                        PdfExportConverter.annotatePdfWithText(pdf.cacheFilePath, annotation, out)
+                    }
+                }
+            }
+            _exportStatus.value = if (res.isSuccess) {
+                "Annotated PDF saved successfully!"
+            } else {
+                "Stamp failed: ${res.exceptionOrNull()?.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    fun shareAnnotatedPdf(annotation: TextAnnotationPayload) {
+        val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
+        val pdf = loaded.content as? DocumentContent.Pdf ?: return
+        val ctx = getApplication<Application>().applicationContext
+        _exportStatus.value = "Preparing stamped PDF to share..."
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val shareDir = prepareShareDir(ctx)
+                    val baseName = loaded.item.displayName.substringBeforeLast('.')
+                        .replace(Regex("""[^A-Za-z0-9._ -]"""), "_")
+                        .ifBlank { "Document" }
+                    val outFile = File(shareDir, "${baseName}_stamped_${System.currentTimeMillis() % 100000}.pdf")
+                    FileOutputStream(outFile).use { out ->
+                        PdfExportConverter.annotatePdfWithText(pdf.cacheFilePath, annotation, out)
+                    }
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+                    ShareExportPayload(uri = uri, mimeType = "application/pdf", fileName = outFile.name)
+                }
+            }
+            res.onSuccess { payload ->
+                _exportStatus.value = null
+                _sharePayload.value = payload
+            }.onFailure { err ->
+                _exportStatus.value = "Share failed: ${err.message ?: "unknown error"}"
             }
         }
     }

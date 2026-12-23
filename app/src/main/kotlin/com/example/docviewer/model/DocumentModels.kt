@@ -93,6 +93,8 @@ enum class DocumentType(
     }
 }
 
+val PRESET_DOCUMENT_TAGS: List<String> = listOf("Work", "Study", "IDs", "Bills", "Personal")
+
 data class DocumentItem(
     val uriString: String,
     val displayName: String,
@@ -100,6 +102,7 @@ data class DocumentItem(
     val sizeBytes: Long = -1L,
     val lastOpenedMillis: Long = System.currentTimeMillis(),
     val isStarred: Boolean = false,
+    val tag: String = "",
 )
 
 /**

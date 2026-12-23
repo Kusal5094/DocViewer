@@ -60,6 +60,8 @@ enum class ExportAction(
     SAVE_PPTX("Save Copy as PPTX", "Save edited presentation (.pptx)", "pptx", DocumentType.PPTX.primaryMimeType),
 
     SAVE_PDF("Save Updated PDF", "Save PDF with attached scans (.pdf)", "pdf", "application/pdf"),
+    PDF_ORGANIZE_PAGES("Organize Pages", "Rotate, reorder, or delete pages inside this PDF", "pdf", "application/pdf"),
+    PDF_ADD_TEXT("Add Text / Date / Stamp", "Stamp date, text, Approved/PAID badge onto any page", "pdf", "application/pdf"),
     PDF_SIGN_PAGE("Sign PDF Page", "Draw your signature onto any page & save/share signed PDF", "pdf", "application/pdf"),
     PDF_SPLIT_RANGE("Split / Extract Pages to PDF", "Create a new PDF from selected page range", "pdf", "application/pdf"),
     PDF_PAGE_TO_PNG("Export Current Page as PNG", "High-resolution PNG image of this page", "png", "image/png"),
@@ -93,6 +95,8 @@ fun availableExportActions(content: DocumentContent, docType: DocumentType): Lis
     )
     is DocumentContent.Pdf -> listOf(
         ExportAction.SAVE_PDF,
+        ExportAction.PDF_ORGANIZE_PAGES,
+        ExportAction.PDF_ADD_TEXT,
         ExportAction.PDF_SIGN_PAGE,
         ExportAction.PDF_SPLIT_RANGE,
         ExportAction.PDF_PAGE_TO_PNG,

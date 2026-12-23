@@ -55,6 +55,7 @@ import com.example.docviewer.BuildConfig
 import com.example.docviewer.data.AppLanguage
 import com.example.docviewer.model.DocumentItem
 import com.example.docviewer.model.DocumentType
+import com.example.docviewer.model.PRESET_DOCUMENT_TAGS
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,22 +82,34 @@ fun HomeScreen(
     onPickFile: () -> Unit,
     onOpenRecent: (DocumentItem) -> Unit,
     onToggleStar: (String) -> Unit,
+    onSetTag: (String, String) -> Unit,
     onRemoveRecent: (String) -> Unit,
     onClearRecents: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var recentSearch by rememberSaveable { mutableStateOf("") }
+    var selectedTagFilter by rememberSaveable { mutableStateOf("") }
+    var taggingItem by remember { mutableStateOf<DocumentItem?>(null) }
     var showCreateDocDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showClearRecentsConfirm by remember { mutableStateOf(false) }
     val strings = AppStrings.of(appLanguage, donationGoalText)
     val supportLabelColor = if (isSystemInDarkTheme()) HeartRoseDarkText else HeartRoseLightText
 
+    val usedTags = remember(recentFiles) {
+        recentFiles.map { it.tag }.filter { it.isNotBlank() }.distinct().sorted()
+    }
+    if (selectedTagFilter.isNotBlank() && selectedTagFilter !in usedTags) {
+        selectedTagFilter = ""
+    }
+
     val matchingFiles = recentFiles.filter { item ->
         val matchesType = selectedFilter == null || item.type == selectedFilter
+        val matchesTag = selectedTagFilter.isBlank() || item.tag == selectedTagFilter
         val matchesQuery = recentSearch.isBlank() ||
-            item.displayName.contains(recentSearch.trim(), ignoreCase = true)
-        matchesType && matchesQuery
+            item.displayName.contains(recentSearch.trim(), ignoreCase = true) ||
+            item.tag.contains(recentSearch.trim(), ignoreCase = true)
+        matchesType && matchesTag && matchesQuery
     }
 
     val starredFiles = matchingFiles.filter { it.isStarred }
@@ -343,6 +356,25 @@ fun HomeScreen(
                             )
                         }
                     }
+
+                    if (usedTags.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = selectedTagFilter.isBlank(),
+                                    onClick = { selectedTagFilter = "" },
+                                    label = { Text("All Tags") },
+                                )
+                            }
+                            items(usedTags) { tag ->
+                                FilterChip(
+                                    selected = selectedTagFilter == tag,
+                                    onClick = { selectedTagFilter = if (selectedTagFilter == tag) "" else tag },
+                                    label = { Text("#$tag") },
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -376,6 +408,7 @@ fun HomeScreen(
                         item = item,
                         onClick = { onOpenRecent(item) },
                         onToggleStar = { onToggleStar(item.uriString) },
+                        onTapTag = { taggingItem = item },
                         onRemove = { onRemoveRecent(item.uriString) },
                     )
                 }
@@ -439,6 +472,7 @@ fun HomeScreen(
                         item = item,
                         onClick = { onOpenRecent(item) },
                         onToggleStar = { onToggleStar(item.uriString) },
+                        onTapTag = { taggingItem = item },
                         onRemove = { onRemoveRecent(item.uriString) },
                     )
                 }
@@ -490,6 +524,19 @@ fun HomeScreen(
                 onSelectLanguage(lang)
             },
             onDismiss = { showLanguageDialog = false },
+        )
+    }
+
+    val tagTarget = taggingItem
+    if (tagTarget != null) {
+        DocumentTagPickerDialog(
+            documentName = tagTarget.displayName,
+            currentTag = tagTarget.tag,
+            onSelectTag = { chosen ->
+                onSetTag(tagTarget.uriString, chosen)
+                taggingItem = null
+            },
+            onDismiss = { taggingItem = null },
         )
     }
 }
@@ -707,10 +754,55 @@ private fun OpenDocumentHeroCard(strings: LocalizedStrings, onPickFile: () -> Un
 }
 
 @Composable
+private fun DocumentTagPickerDialog(
+    documentName: String,
+    currentTag: String,
+    onSelectTag: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Organize with Tag") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = documentName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = currentTag.isBlank(),
+                            onClick = { onSelectTag("") },
+                            label = { Text("None") },
+                        )
+                    }
+                    items(PRESET_DOCUMENT_TAGS) { preset ->
+                        FilterChip(
+                            selected = currentTag == preset,
+                            onClick = { onSelectTag(preset) },
+                            label = { Text("#$preset") },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@Composable
 private fun RecentDocumentRow(
     item: DocumentItem,
     onClick: () -> Unit,
     onToggleStar: () -> Unit,
+    onTapTag: () -> Unit,
     onRemove: () -> Unit,
 ) {
     OutlinedCard(
@@ -761,6 +853,28 @@ private fun RecentDocumentRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    onClick = onTapTag,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (item.tag.isNotBlank()) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    },
+                ) {
+                    Text(
+                        text = if (item.tag.isNotBlank()) "#${item.tag}" else "+ Tag",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (item.tag.isNotBlank()) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
             }
             IconButton(onClick = onToggleStar) {
                 Icon(
