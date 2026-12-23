@@ -35,8 +35,8 @@ android {
     applicationId = "com.kusal.docviewer"
     minSdk = 24
     targetSdk = 35
-    versionCode = 17
-    versionName = "2.4.0"
+    versionCode = 18
+    versionName = "2.4.1"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     buildConfigField(
@@ -117,6 +117,10 @@ android {
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+  }
+  androidResources {
+    // Keep ML Kit OCR model files uncompressed so native mmap() can read them directly
+    noCompress += listOf("tflite", "binarypb", "fb", "bincfg")
   }
   lint {
     checkReleaseBuilds = false

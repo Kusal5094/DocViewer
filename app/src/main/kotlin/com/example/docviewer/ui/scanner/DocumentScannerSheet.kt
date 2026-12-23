@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +103,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.docviewer.scanner.DocumentEdgeScanner
 import com.example.docviewer.scanner.DocumentQuad
 import com.example.docviewer.scanner.NormalizedPoint
@@ -111,6 +113,7 @@ import com.example.docviewer.scanner.ScanMode
 import com.example.docviewer.ui.AppIcons
 import com.example.docviewer.ui.LocalAppStrings
 import com.example.docviewer.ui.PrintHelper
+import com.example.docviewer.ui.viewers.DocumentSpeaker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -158,6 +161,13 @@ fun DocumentScannerDialog(
     var processingLabel by remember { mutableStateOf("Processing scan...") }
     var showDiscardConfirm by remember { mutableStateOf(false) }
     var extractedOcrText by remember { mutableStateOf<String?>(null) }
+    var ocrErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    val ocrSpeaker = remember(context) { DocumentSpeaker(context) }
+    val isOcrSpeaking by ocrSpeaker.isSpeaking.collectAsStateWithLifecycle()
+    DisposableEffect(ocrSpeaker) {
+        onDispose { ocrSpeaker.shutdown() }
+    }
 
     val saveOcrTxtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain"),
@@ -1167,7 +1177,7 @@ fun DocumentScannerDialog(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(300.dp)
+                                        .height(290.dp)
                                         .padding(6.dp),
                                 ) {
                                     if (bmp != null) {
@@ -1179,6 +1189,23 @@ fun DocumentScannerDialog(
                                         )
                                     } else {
                                         CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                                    }
+                                    if (scanMode == ScanMode.DOCUMENT && docBasePagePaths.isNotEmpty()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = Color(0xFF0F172A).copy(alpha = 0.80f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp),
+                                        ) {
+                                            Text(
+                                                text = "${safeReviewIdx + 1} / ${docBasePagePaths.size}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1330,123 +1357,226 @@ fun DocumentScannerDialog(
 
                             HorizontalDivider()
 
-                            // Attach directly to open document if launched from Viewer
-                            if (attachTargetLabel != null && onAttachToDocument != null) {
-                                Button(
-                                    enabled = !isProcessing,
-                                    onClick = { buildAndEmitOutput(needPng = false, consumer = onAttachToDocument) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(vertical = 13.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(AppIcons.AttachFile, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.size(8.dp))
-                                    Text(
-                                        text = attachTargetLabel,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
+                            fun runOfflineOcr() {
+                                if (isProcessing) return
+                                processingLabel = "Reading text (offline OCR)..."
+                                isProcessing = true
+                                ocrErrorMessage = null
+                                val modeSnap = scanMode
+                                val docPathSnap = activeDocBasePath
+                                val docFilterSnap = activeDocFilter
+                                val idFrontSnap = idFrontBasePath
+                                val idBackSnap = idBackBasePath
+                                val idFilterSnap = activeIdFilter
 
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Button(
-                                    enabled = !isProcessing,
-                                    onClick = { buildAndEmitOutput(needPng = false, consumer = onSaveAsPdf) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text(strings.savePdfBtn)
-                                }
-                                OutlinedButton(
-                                    enabled = !isProcessing,
-                                    onClick = { buildAndEmitOutput(needPng = true, consumer = onSaveAsImage) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text(strings.saveImageBtn)
-                                }
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                FilledTonalButton(
-                                    enabled = !isProcessing,
-                                    onClick = { buildAndEmitOutput(needPng = false, consumer = onShareAsPdf) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text(strings.sharePdfBtn)
-                                }
-                                FilledTonalButton(
-                                    enabled = !isProcessing,
-                                    onClick = { buildAndEmitOutput(needPng = true, consumer = onShareAsImage) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.size(6.dp))
-                                    Text(strings.shareImageBtn)
-                                }
-                            }
-
-                            OutlinedButton(
-                                enabled = !isProcessing,
-                                onClick = {
-                                    buildAndEmitOutput(
-                                        needPng = false,
-                                        clearSessionAfter = false,
-                                    ) { result ->
-                                        PrintHelper.printScanPages(context, scope, result.pageJpegBytes, result.title)
-                                    }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Icon(AppIcons.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text(strings.printScanBtn)
-                            }
-
-                            FilledTonalButton(
-                                enabled = !isProcessing && previewBitmap != null,
-                                onClick = {
-                                    val targetBmp = previewBitmap ?: return@FilledTonalButton
-                                    processingLabel = "Extracting text (offline)..."
-                                    isProcessing = true
-                                    scope.launch {
-                                        try {
-                                            val text = OcrTextExtractor.extractText(targetBmp)
-                                            extractedOcrText = text
-                                            if (text.isBlank()) {
-                                                Toast.makeText(context, strings.ocrNoText, Toast.LENGTH_LONG).show()
+                                scope.launch {
+                                    var targetBmp: Bitmap? = null
+                                    try {
+                                        targetBmp = withContext(Dispatchers.Default) {
+                                            if (modeSnap == ScanMode.ID_CARD_TWO_SIDES) {
+                                                if (idFrontSnap == null || idBackSnap == null) return@withContext null
+                                                val fb = decodePreviewBitmap(idFrontSnap, maxDim = 1500)
+                                                val bb = decodePreviewBitmap(idBackSnap, maxDim = 1500)
+                                                if (fb != null && bb != null) {
+                                                    var fe: Bitmap? = null
+                                                    var be: Bitmap? = null
+                                                    try {
+                                                        fe = if (idFilterSnap == ScanEnhanceFilter.ORIGINAL) fb else DocumentEdgeScanner.applyFilterCopy(fb, idFilterSnap)
+                                                        be = if (idFilterSnap == ScanEnhanceFilter.ORIGINAL) bb else DocumentEdgeScanner.applyFilterCopy(bb, idFilterSnap)
+                                                        DocumentEdgeScanner.composeTwoSideIdCardSheet(fe, be)
+                                                    } finally {
+                                                        if (fe != null && fe !== fb) fe.recycle()
+                                                        if (be != null && be !== bb) be.recycle()
+                                                        fb.recycle()
+                                                        bb.recycle()
+                                                    }
+                                                } else {
+                                                    fb?.recycle()
+                                                    bb?.recycle()
+                                                    null
+                                                }
+                                            } else {
+                                                val p = docPathSnap ?: return@withContext null
+                                                val base = decodePreviewBitmap(p, maxDim = 1800) ?: return@withContext null
+                                                if (docFilterSnap == ScanEnhanceFilter.ORIGINAL) {
+                                                    base
+                                                } else {
+                                                    try {
+                                                        DocumentEdgeScanner.applyFilterCopy(base, docFilterSnap)
+                                                    } finally {
+                                                        base.recycle()
+                                                    }
+                                                }
                                             }
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (_: Throwable) {
-                                            Toast.makeText(context, "Could not extract text from this scan.", Toast.LENGTH_SHORT).show()
-                                        } finally {
-                                            isProcessing = false
+                                        }
+                                        if (targetBmp == null) {
+                                            ocrErrorMessage = "No scanned image available to read."
+                                            extractedOcrText = ""
+                                            return@launch
+                                        }
+                                        val res = OcrTextExtractor.extractText(context, targetBmp)
+                                        res.onSuccess { text ->
+                                            ocrErrorMessage = null
+                                            extractedOcrText = text
+                                        }.onFailure { err ->
+                                            ocrErrorMessage = err.localizedMessage?.takeIf { it.isNotBlank() }
+                                                ?: err.javaClass.simpleName
+                                            extractedOcrText = ""
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (t: Throwable) {
+                                        ocrErrorMessage = t.localizedMessage?.takeIf { it.isNotBlank() }
+                                            ?: t.javaClass.simpleName
+                                        extractedOcrText = ""
+                                    } finally {
+                                        targetBmp?.recycle()
+                                        isProcessing = false
+                                    }
+                                }
+                            }
+
+                            // Card 1: Smart Actions (OCR + Print side-by-side)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(12.dp),
+                                ) {
+                                    Text(
+                                        text = strings.smartToolsTitle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        FilledTonalButton(
+                                            enabled = !isProcessing,
+                                            onClick = { runOfflineOcr() },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(AppIcons.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.size(6.dp))
+                                            Text(strings.extractTextBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        OutlinedButton(
+                                            enabled = !isProcessing,
+                                            onClick = {
+                                                buildAndEmitOutput(
+                                                    needPng = false,
+                                                    clearSessionAfter = false,
+                                                ) { result ->
+                                                    PrintHelper.printScanPages(context, scope, result.pageJpegBytes, result.title)
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(AppIcons.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.size(6.dp))
+                                            Text("Print (A4)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth(),
+                                }
+                            }
+
+                            // Card 2: Save & Share
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
                             ) {
-                                Icon(AppIcons.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text(strings.extractTextBtn)
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(12.dp),
+                                ) {
+                                    Text(
+                                        text = strings.exportShareTitle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (attachTargetLabel != null && onAttachToDocument != null) {
+                                        Button(
+                                            enabled = !isProcessing,
+                                            onClick = { buildAndEmitOutput(needPng = false, consumer = onAttachToDocument) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(vertical = 12.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(AppIcons.AttachFile, contentDescription = null, modifier = Modifier.size(20.dp))
+                                            Spacer(modifier = Modifier.size(8.dp))
+                                            Text(
+                                                text = attachTargetLabel,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Button(
+                                            enabled = !isProcessing,
+                                            onClick = { buildAndEmitOutput(needPng = false, consumer = onSaveAsPdf) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.size(6.dp))
+                                            Text(strings.savePdfBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        OutlinedButton(
+                                            enabled = !isProcessing,
+                                            onClick = { buildAndEmitOutput(needPng = true, consumer = onSaveAsImage) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.size(6.dp))
+                                            Text(strings.saveImageBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        FilledTonalButton(
+                                            enabled = !isProcessing,
+                                            onClick = { buildAndEmitOutput(needPng = false, consumer = onShareAsPdf) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.size(6.dp))
+                                            Text(strings.sharePdfBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        FilledTonalButton(
+                                            enabled = !isProcessing,
+                                            onClick = { buildAndEmitOutput(needPng = true, consumer = onShareAsImage) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.size(6.dp))
+                                            Text(strings.shareImageBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1485,20 +1615,68 @@ fun DocumentScannerDialog(
 
     val ocrResult = extractedOcrText
     if (ocrResult != null) {
+        val wordCount = remember(ocrResult) {
+            if (ocrResult.isBlank()) 0 else ocrResult.trim().split(Regex("\\s+")).size
+        }
         AlertDialog(
-            onDismissRequest = { extractedOcrText = null },
-            title = { Text(strings.ocrTitle, fontWeight = FontWeight.Bold) },
+            onDismissRequest = {
+                ocrSpeaker.stop()
+                extractedOcrText = null
+                ocrErrorMessage = null
+            },
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(strings.ocrTitle, fontWeight = FontWeight.Bold)
+                    if (ocrResult.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Text(
+                                text = "$wordCount words • ${ocrResult.length} chars",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = strings.ocrNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    val err = ocrErrorMessage
+                    if (!err.isNullOrBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(10.dp),
+                            ) {
+                                Text(
+                                    text = "OCR Error: $err",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = strings.ocrNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
                     OutlinedTextField(
                         value = ocrResult,
                         onValueChange = { extractedOcrText = it },
                         placeholder = { Text(strings.ocrNoText) },
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 160.dp, max = 300.dp),
@@ -1507,12 +1685,33 @@ fun DocumentScannerDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
+                        FilledTonalButton(
+                            enabled = ocrResult.isNotBlank(),
+                            onClick = {
+                                if (isOcrSpeaking) ocrSpeaker.stop() else ocrSpeaker.speak(ocrResult)
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = if (isOcrSpeaking) AppIcons.StopCircle else AppIcons.VolumeUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text(
+                                text = if (isOcrSpeaking) strings.stopReadingBtn else strings.readAloudBtn,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                        }
                         OutlinedButton(
                             enabled = ocrResult.isNotBlank(),
                             onClick = { saveOcrTxtLauncher.launch("Extracted_Text.txt") },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(strings.saveTxtBtn, style = MaterialTheme.typography.labelMedium)
+                            Text(strings.saveTxtBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                         FilledTonalButton(
                             enabled = ocrResult.isNotBlank(),
@@ -1525,9 +1724,10 @@ fun DocumentScannerDialog(
                                     context.startActivity(Intent.createChooser(sendIntent, strings.shareTextBtn))
                                 }
                             },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(strings.shareTextBtn, style = MaterialTheme.typography.labelMedium)
+                            Text(strings.shareTextBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                 }
@@ -1547,7 +1747,13 @@ fun DocumentScannerDialog(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { extractedOcrText = null }) {
+                TextButton(
+                    onClick = {
+                        ocrSpeaker.stop()
+                        extractedOcrText = null
+                        ocrErrorMessage = null
+                    },
+                ) {
                     Text(strings.closeBtn)
                 }
             },
