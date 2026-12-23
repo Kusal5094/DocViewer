@@ -103,6 +103,7 @@ import com.example.docviewer.scanner.NormalizedPoint
 import com.example.docviewer.scanner.ScanEnhanceFilter
 import com.example.docviewer.scanner.ScanMode
 import com.example.docviewer.ui.AppIcons
+import com.example.docviewer.ui.LocalAppStrings
 import com.example.docviewer.ui.PrintHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -138,6 +139,7 @@ fun DocumentScannerDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val scope = rememberCoroutineScope()
 
     // Session state persisted across rotation and low-RAM Camera Activity recreation via cacheDir JPEGs
@@ -719,9 +721,9 @@ fun DocumentScannerDialog(
                         Column {
                             Text(
                                 text = when (effectiveStage) {
-                                    ScannerStage.CAPTURE -> "Smart Scanner"
-                                    ScannerStage.CROP -> "Adjust Corners"
-                                    ScannerStage.REVIEW -> "Scan Ready"
+                                    ScannerStage.CAPTURE -> strings.scannerTitle
+                                    ScannerStage.CROP -> strings.scannerAdjustTitle
+                                    ScannerStage.REVIEW -> strings.scannerReadyTitle
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
@@ -730,9 +732,9 @@ fun DocumentScannerDialog(
                             )
                             Text(
                                 text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
-                                    "ID Card / Driving License (Front & Back)"
+                                    strings.scannerSubtitleId
                                 } else {
-                                    "Auto Edge Detection & Perspective Crop"
+                                    strings.scannerSubtitleDoc
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -757,9 +759,9 @@ fun DocumentScannerDialog(
                             ) {
                                 Text(
                                     text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES && capturingIdSide == 0 && idBackBasePath == null) {
-                                        "Next: Back"
+                                        strings.nextBackBtn
                                     } else {
-                                        "Done"
+                                        strings.doneBtn
                                     },
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -799,14 +801,14 @@ fun DocumentScannerDialog(
                                         enabled = !isProcessing,
                                         selected = selectedFilter == filter,
                                         onClick = { selectedFilterName = filter.name },
-                                        label = { Text(filter.label) },
+                                        label = { Text(strings.filterLabel(filter)) },
                                     )
                                 }
                                 TextButton(
                                     enabled = !isProcessing,
                                     onClick = { detectedQuad = DocumentQuad.defaultInset(0.01f) },
                                 ) {
-                                    Text("Full")
+                                    Text(strings.fullBtn)
                                 }
                                 TextButton(
                                     enabled = !isProcessing,
@@ -826,7 +828,7 @@ fun DocumentScannerDialog(
                                         }
                                     },
                                 ) {
-                                    Text("Auto")
+                                    Text(strings.autoBtn)
                                 }
                             }
                             Row(
@@ -841,7 +843,7 @@ fun DocumentScannerDialog(
                                     },
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    Text("Retake")
+                                    Text(strings.retakeBtn)
                                 }
                                 Button(
                                     enabled = !isProcessing,
@@ -850,9 +852,9 @@ fun DocumentScannerDialog(
                                 ) {
                                     Text(
                                         text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES && capturingIdSide == 0 && idBackBasePath == null) {
-                                            "Crop Front → Back"
+                                            strings.cropFrontBackBtn
                                         } else {
-                                            "Crop & Save"
+                                            strings.cropSaveBtn
                                         },
                                         fontWeight = FontWeight.Bold,
                                     )
@@ -894,7 +896,7 @@ fun DocumentScannerDialog(
                                         },
                                         label = {
                                             Text(
-                                                text = if (mode == ScanMode.DOCUMENT) "Document" else "ID Card (2 Sides)",
+                                                text = if (mode == ScanMode.DOCUMENT) strings.modeDocument else strings.modeIdTwoSides,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -987,9 +989,9 @@ fun DocumentScannerDialog(
                                 Spacer(modifier = Modifier.size(10.dp))
                                 Text(
                                     text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
-                                        if (capturingIdSide == 0) "Capture Front Side with Camera" else "Capture Back Side with Camera"
+                                        if (capturingIdSide == 0) strings.captureFrontCamera else strings.captureBackCamera
                                     } else {
-                                        "Capture with Camera"
+                                        strings.captureCamera
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
@@ -1005,7 +1007,7 @@ fun DocumentScannerDialog(
                             ) {
                                 Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.size(10.dp))
-                                Text("Choose Photo from Gallery")
+                                Text(strings.pickGallery)
                             }
 
                             if (scanMode == ScanMode.DOCUMENT) {
@@ -1018,7 +1020,7 @@ fun DocumentScannerDialog(
                                 ) {
                                     Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                                     Spacer(modifier = Modifier.size(10.dp))
-                                    Text("Batch Import Multiple Photos")
+                                    Text(strings.batchImportBtn)
                                 }
                             }
 
@@ -1057,7 +1059,7 @@ fun DocumentScannerDialog(
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                             ) {
                                 Text(
-                                    text = "Drag any corner or edge bar to fine-tune • ${selectedFilter.label}",
+                                    text = "Drag any corner or edge bar to fine-tune • ${strings.filterLabel(selectedFilter)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
@@ -1175,7 +1177,7 @@ fun DocumentScannerDialog(
                                             }
                                             selectedFilterName = filter.name
                                         },
-                                        label = { Text(filter.label) },
+                                        label = { Text(strings.filterLabel(filter)) },
                                     )
                                 }
                                 if (scanMode == ScanMode.DOCUMENT) {
@@ -1282,7 +1284,7 @@ fun DocumentScannerDialog(
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     ) {
                                         Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Text(" Add Page", style = MaterialTheme.typography.labelMedium)
+                                        Text(" ${strings.addPageBtn}", style = MaterialTheme.typography.labelMedium)
                                     }
                                 } else {
                                     TextButton(
@@ -1292,7 +1294,7 @@ fun DocumentScannerDialog(
                                             stageName = ScannerStage.CAPTURE.name
                                         },
                                     ) {
-                                        Text("Rescan Side")
+                                        Text(strings.rescanSideBtn)
                                     }
                                 }
                             }
@@ -1330,7 +1332,7 @@ fun DocumentScannerDialog(
                                 ) {
                                     Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Save PDF")
+                                    Text(strings.savePdfBtn)
                                 }
                                 OutlinedButton(
                                     enabled = !isProcessing,
@@ -1340,7 +1342,7 @@ fun DocumentScannerDialog(
                                 ) {
                                     Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Save Image")
+                                    Text(strings.saveImageBtn)
                                 }
                             }
 
@@ -1356,7 +1358,7 @@ fun DocumentScannerDialog(
                                 ) {
                                     Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Share PDF")
+                                    Text(strings.sharePdfBtn)
                                 }
                                 FilledTonalButton(
                                     enabled = !isProcessing,
@@ -1366,7 +1368,7 @@ fun DocumentScannerDialog(
                                 ) {
                                     Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Share Image")
+                                    Text(strings.shareImageBtn)
                                 }
                             }
 
@@ -1385,7 +1387,7 @@ fun DocumentScannerDialog(
                             ) {
                                 Icon(AppIcons.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.size(8.dp))
-                                Text("Print Scan (A4 / Save as PDF)")
+                                Text(strings.printScanBtn)
                             }
                         }
                     }
@@ -1425,8 +1427,8 @@ fun DocumentScannerDialog(
     if (showDiscardConfirm) {
         AlertDialog(
             onDismissRequest = { showDiscardConfirm = false },
-            title = { Text("Discard scanned pages?") },
-            text = { Text("You have unsaved scanned pages. Closing the scanner will discard them.") },
+            title = { Text(strings.discardScanTitle) },
+            text = { Text(strings.discardScanBody) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -1434,12 +1436,12 @@ fun DocumentScannerDialog(
                         cleanupAndDismiss()
                     },
                 ) {
-                    Text("Discard")
+                    Text(strings.discardBtn)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDiscardConfirm = false }) {
-                    Text("Keep Scanning")
+                    Text(strings.keepScanningBtn)
                 }
             },
         )

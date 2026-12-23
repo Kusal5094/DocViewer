@@ -117,6 +117,7 @@ fun ProToolsBottomSheet(
     onAddNewRowOrSlide: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val exports = remember(content, docType) { availableExportActions(content, docType) }
     val supportsEditing = content !is DocumentContent.Pdf
@@ -139,7 +140,7 @@ fun ProToolsBottomSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = "Edit & Convert Tools",
+                    text = strings.toolsSheetTitle,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                 )
@@ -148,7 +149,7 @@ fun ProToolsBottomSheet(
                     shape = RoundedCornerShape(12.dp),
                 ) {
                     Text(
-                        text = "100% FREE",
+                        text = strings.freeBadge,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -174,7 +175,7 @@ fun ProToolsBottomSheet(
 
             if (supportsEditing) {
                 Text(
-                    text = "Offline Editor",
+                    text = strings.offlineEditor,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -191,10 +192,10 @@ fun ProToolsBottomSheet(
                         Spacer(modifier = Modifier.size(6.dp))
                         Text(
                             when (content) {
-                                is DocumentContent.Docx -> "Edit Document"
-                                is DocumentContent.Spreadsheet -> "Edit Sheet"
-                                is DocumentContent.Pptx -> "Edit Slide"
-                                is DocumentContent.Pdf -> "Edit"
+                                is DocumentContent.Docx -> strings.editDocument
+                                is DocumentContent.Spreadsheet -> strings.editSheet
+                                is DocumentContent.Pptx -> strings.editSlide
+                                is DocumentContent.Pdf -> strings.editDocument
                             }
                         )
                     }
@@ -206,7 +207,7 @@ fun ProToolsBottomSheet(
                         ) {
                             Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.size(6.dp))
-                            Text(if (content is DocumentContent.Pptx) "Add Slide" else "Add Paragraph")
+                            Text(if (content is DocumentContent.Pptx) strings.addSlide else strings.addParagraph)
                         }
                     }
                 }
@@ -239,12 +240,12 @@ fun ProToolsBottomSheet(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Scan & Attach Doc / ID Card",
+                            text = strings.scanAttachTitle,
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Auto-crop paper or 2-side NIC/License & attach here",
+                            text = strings.scanAttachSub,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -271,12 +272,12 @@ fun ProToolsBottomSheet(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Print Document",
+                            text = strings.printDocTitle,
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Text(
-                            text = "Send directly to any printer or Save as PDF",
+                            text = strings.printDocSub,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -285,7 +286,7 @@ fun ProToolsBottomSheet(
             }
 
             Text(
-                text = "Convert & Export (100% Offline)",
+                text = strings.convertExportTitle,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )

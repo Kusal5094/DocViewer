@@ -22,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,8 +37,9 @@ import com.example.docviewer.model.DocumentType
 import com.example.docviewer.parser.DocumentLoader
 import com.example.docviewer.ui.AppStrings
 import com.example.docviewer.ui.DocViewerViewModel
-import com.example.docviewer.ui.HomeScreen
 import com.example.docviewer.ui.DonationSheet
+import com.example.docviewer.ui.HomeScreen
+import com.example.docviewer.ui.LocalAppStrings
 import com.example.docviewer.ui.ViewerScreen
 import com.example.docviewer.ui.ViewerUiState
 import com.example.docviewer.ui.scanner.DocumentScannerDialog
@@ -114,6 +116,8 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
     var showHomeSaveOrShareDialog by remember { mutableStateOf(false) }
 
     val strings = AppStrings.of(readingSettings.language, BuildConfig.DONATION_GOAL)
+
+    CompositionLocalProvider(LocalAppStrings provides strings) {
 
     // Launch native Android Share sheet whenever a converted/merged/signed export is ready to share
     LaunchedEffect(sharePayload) {
@@ -351,5 +355,6 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
             onClose = viewModel::closeDocument,
             onRetry = viewModel::retryCurrent,
         )
+    }
     }
 }

@@ -363,7 +363,7 @@ fun HomeScreen(
                                 FilterChip(
                                     selected = selectedTagFilter.isBlank(),
                                     onClick = { selectedTagFilter = "" },
-                                    label = { Text("All Tags") },
+                                    label = { Text(strings.allTagsLabel) },
                                 )
                             }
                             items(usedTags) { tag ->
@@ -431,12 +431,12 @@ fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (selectedFilter != null) {
                             TextButton(onClick = { onSelectFilter(null) }) {
-                                Text("Show All")
+                                Text(strings.showAllBtn)
                             }
                         }
                         if (hasUnstarredRecents) {
                             TextButton(onClick = { showClearRecentsConfirm = true }) {
-                                Text("Clear")
+                                Text(strings.clearBtn)
                             }
                         }
                     }
@@ -494,8 +494,8 @@ fun HomeScreen(
     if (showClearRecentsConfirm) {
         AlertDialog(
             onDismissRequest = { showClearRecentsConfirm = false },
-            title = { Text("Clear recent files?") },
-            text = { Text("This clears unstarred recent history. Your Starred documents will be kept.") },
+            title = { Text(strings.clearRecentsTitle) },
+            text = { Text(strings.clearRecentsBody) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -503,7 +503,7 @@ fun HomeScreen(
                         onClearRecents()
                     },
                 ) {
-                    Text("Clear")
+                    Text(strings.clearBtn)
                 }
             },
             dismissButton = {
@@ -530,6 +530,7 @@ fun HomeScreen(
     val tagTarget = taggingItem
     if (tagTarget != null) {
         DocumentTagPickerDialog(
+            strings = strings,
             documentName = tagTarget.displayName,
             currentTag = tagTarget.tag,
             onSelectTag = { chosen ->
@@ -755,6 +756,7 @@ private fun OpenDocumentHeroCard(strings: LocalizedStrings, onPickFile: () -> Un
 
 @Composable
 private fun DocumentTagPickerDialog(
+    strings: LocalizedStrings,
     documentName: String,
     currentTag: String,
     onSelectTag: (String) -> Unit,
@@ -762,7 +764,7 @@ private fun DocumentTagPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Organize with Tag") },
+        title = { Text(strings.tagDialogTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -777,7 +779,7 @@ private fun DocumentTagPickerDialog(
                         FilterChip(
                             selected = currentTag.isBlank(),
                             onClick = { onSelectTag("") },
-                            label = { Text("None") },
+                            label = { Text(strings.tagNoneLabel) },
                         )
                     }
                     items(PRESET_DOCUMENT_TAGS) { preset ->
@@ -792,7 +794,7 @@ private fun DocumentTagPickerDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(strings.closeBtn) }
         },
     )
 }
@@ -864,7 +866,7 @@ private fun RecentDocumentRow(
                     },
                 ) {
                     Text(
-                        text = if (item.tag.isNotBlank()) "#${item.tag}" else "+ Tag",
+                        text = if (item.tag.isNotBlank()) "#${item.tag}" else LocalAppStrings.current.addTagLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
                         color = if (item.tag.isNotBlank()) {

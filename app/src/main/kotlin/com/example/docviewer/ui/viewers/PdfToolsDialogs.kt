@@ -63,6 +63,7 @@ import com.example.docviewer.converter.PdfPageEditSpec
 import com.example.docviewer.converter.TextAnnotationPayload
 import com.example.docviewer.converter.TextAnnotationPosition
 import com.example.docviewer.ui.AppIcons
+import com.example.docviewer.ui.LocalAppStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -78,6 +79,7 @@ fun PdfPageOrganizerDialog(
     onConfirmShare: (List<PdfPageEditSpec>) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     val pages = remember(pageCount) {
         mutableStateListOf<PdfPageEditSpec>().apply {
             for (i in 0 until pageCount) {
@@ -90,14 +92,14 @@ fun PdfPageOrganizerDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                text = "Organize PDF Pages (${pages.size})",
+                text = "${strings.organizePdfTitle} (${pages.size})",
                 fontWeight = FontWeight.Bold,
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Rotate, reorder, or remove pages, then save or share a clean PDF copy.",
+                    text = strings.organizePdfDesc,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -145,18 +147,18 @@ fun PdfPageOrganizerDialog(
                     enabled = pages.isNotEmpty(),
                     onClick = { onConfirmShare(pages.toList()) },
                 ) {
-                    Text("Share")
+                    Text(strings.shareShortBtn)
                 }
                 Button(
                     enabled = pages.isNotEmpty(),
                     onClick = { onConfirmSave(pages.toList()) },
                 ) {
-                    Text("Save PDF")
+                    Text(strings.savePdfBtn)
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
         },
     )
 }
@@ -275,6 +277,7 @@ fun PdfTextAnnotationDialog(
     onConfirmShare: (TextAnnotationPayload) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val strings = LocalAppStrings.current
     val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
     val presets = remember(today) {
         listOf(today, "✓ Approved", "✓ Verified", "PAID", "COPY", "CONFIDENTIAL")
@@ -309,7 +312,7 @@ fun PdfTextAnnotationDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Text / Date / Stamp", fontWeight = FontWeight.Bold) },
+        title = { Text(strings.stampPdfTitle, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -320,7 +323,7 @@ fun PdfTextAnnotationDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it.take(120) },
-                    label = { Text("Stamp or Note Text") },
+                    label = { Text(strings.stampTextLabel) },
                     placeholder = { Text("e.g. Approved, Date, Initials...") },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
@@ -396,7 +399,7 @@ fun PdfTextAnnotationDialog(
                     }
                 }
 
-                Text("Position", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(strings.stampPosLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (pos in TextAnnotationPosition.entries) {
                         FilterChip(
@@ -409,22 +412,22 @@ fun PdfTextAnnotationDialog(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = showBox, onCheckedChange = { showBox = it })
-                    Text("Draw stamp border box", style = MaterialTheme.typography.bodySmall)
+                    Text(strings.stampBoxToggle, style = MaterialTheme.typography.bodySmall)
                 }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(enabled = isValid, onClick = { onConfirmShare(buildPayload()) }) {
-                    Text("Share")
+                    Text(strings.shareShortBtn)
                 }
                 Button(enabled = isValid, onClick = { onConfirmSave(buildPayload()) }) {
-                    Text("Save PDF")
+                    Text(strings.savePdfBtn)
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancelBtn) }
         },
     )
 }

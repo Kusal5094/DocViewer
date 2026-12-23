@@ -14,12 +14,12 @@
 
 Every feature in DocViewer is **completely free** — no ads, no paywalls, no subscriptions, and no tracking:
 
-- **Direct APK Download**: [**Download DocViewer v2.2.0 (`DocViewer-v2.2.0.apk`, ~1.8 MB)**](releases/DocViewer-v2.2.0.apk?raw=true)
+- **Direct APK Download**: [**Download DocViewer v2.3.0 (`DocViewer-v2.3.0.apk`, ~1.8 MB)**](releases/DocViewer-v2.3.0.apk?raw=true)
 - **Website & Privacy Policy**: [DocViewer Homepage](https://kusal5094.github.io/DocViewer/) • [Privacy Policy](https://kusal5094.github.io/DocViewer/privacy-policy.html) • [Security Policy](SECURITY.md)
 - **Releases Page**: Check the [GitHub Releases](../../releases) tab for tagged builds.
 
 ### Installation Steps
-1. Tap the download link above on your Android phone to download `DocViewer-v2.2.0.apk`.
+1. Tap the download link above on your Android phone to download `DocViewer-v2.3.0.apk`.
 2. Open the downloaded file from your Notifications or Files app.
 3. If prompted, allow **Install unknown apps** for your browser or file manager, then tap **Install**.
 
@@ -61,7 +61,7 @@ DocViewer is 100% free and open source. If it saves you time for school, work, o
   - **Split PDF & Page-to-PNG**: Extract page ranges or export pages as high-res PNGs.
 - **1-Tap Share to WhatsApp / Email**: Every convert, merge, and sign tool supports both **Save to Files** and **1-Tap Share**.
 - **100% Offline Format Conversion**: Word/Excel/PowerPoint → **PDF**, **XLS ↔ XLSX ↔ CSV**, and **TXT** — zero cloud uploads.
-- **English / සිංහල / தமிழ் Language Switch & Document Tags**: Switch UI languages in 1 tap and organize recent files with `#Work`, `#Study`, `#IDs`, `#Bills`, or `#Personal` tags.
+- **Full English / සිංහල / தமிழ் Localization & Document Tags**: 1-tap switching translates Home, Support, Smart Scanner, Edit/Convert Tools, and PDF Organizer/Stamp dialogs; organize recent files with `#Work`, `#Study`, `#IDs`, `#Bills`, or `#Personal` tags.
 
 ### Accessibility & Reading Comfort
 - **Two-Finger Focal Pinch-to-Zoom Everywhere**: Smoothly zoom whole PDFs, spreadsheets, Word docs, and slides anchored right under your fingers, or use the zoom slider and large-print presets (`100%`, `130%`, `170%`, `220%`).
@@ -85,7 +85,7 @@ DocViewer/
 │   ├── index.html                     # DocViewer landing page (GitHub Pages)
 │   └── privacy-policy.html            # Privacy Policy (GitHub Pages)
 ├── releases/
-│   └── DocViewer-v2.2.0.apk           # Ready-to-install signed Android APK
+│   └── DocViewer-v2.3.0.apk           # Ready-to-install signed Android APK
 ├── donation.properties.example        # Optional local donation config template
 ├── PLAY_STORE_RELEASE.md              # Signed .aab & Play Console launch guide
 ├── SECURITY.md                        # Security & privacy policy
@@ -162,8 +162,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 After building and committing your signed APK at `releases/DocViewer-vX.Y.Z.apk`, push the matching tag to run tests and publish the official GitHub Release:
 
 ```bash
-git tag v2.2.0
-git push origin v2.2.0
+git tag v2.3.0
+git push origin v2.3.0
 ```
 
 ## License

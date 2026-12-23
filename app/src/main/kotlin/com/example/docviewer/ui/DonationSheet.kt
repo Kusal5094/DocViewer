@@ -59,6 +59,7 @@ fun DonationSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isDark = isSystemInDarkTheme()
     val accentText = if (isDark) HeartRoseDarkText else HeartRoseLightText
@@ -121,7 +122,7 @@ fun DonationSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Support DocViewer",
+                        text = strings.supportSheetTitle,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -131,7 +132,7 @@ fun DonationSheet(
                         modifier = Modifier.padding(top = 4.dp),
                     ) {
                         Text(
-                            text = "100% Free • Open Source • No Ads",
+                            text = strings.freeOpenSourceBadge,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -153,13 +154,13 @@ fun DonationSheet(
                     modifier = Modifier.padding(14.dp),
                 ) {
                     Text(
-                        text = "Goal: $goalText Google Play Publishing Fund",
+                        text = strings.fundGoalTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = accentText,
                     )
                     Text(
-                        text = "Every feature — Smart Scanner, ID Card mode, Editing, PDF Signing, Merge, Split, and Conversions — is completely free forever with zero ads or paywalls.\n\nIf DocViewer helps your work or studies, any voluntary donation helps fund future updates and cover the one-time $goalText Google Play Developer registration fee.",
+                        text = strings.fundGoalBody,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -180,7 +181,7 @@ fun DonationSheet(
                 ) {
                     Icon(AppIcons.Heart, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text("Donate Online", fontWeight = FontWeight.Bold)
+                    Text(strings.donateOnlineBtn, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -197,21 +198,21 @@ fun DonationSheet(
                         modifier = Modifier.padding(14.dp),
                     ) {
                         Text(
-                            text = "Bank Transfer (Optional — Any Amount)",
+                            text = strings.bankTransferTitle,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                         )
                         SelectionContainer {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                BankDetailRow("Bank", bankName)
-                                if (branch.isNotBlank()) BankDetailRow("Branch", branch)
-                                if (accountName.isNotBlank()) BankDetailRow("Account Name", accountName)
+                                BankDetailRow(strings.bankLabel, bankName)
+                                if (branch.isNotBlank()) BankDetailRow(strings.branchLabel, branch)
+                                if (accountName.isNotBlank()) BankDetailRow(strings.accountNameLabel, accountName)
                                 Row(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Text(
-                                        text = "Account No.",
+                                        text = strings.accountNoLabel,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -239,7 +240,7 @@ fun DonationSheet(
                             ) {
                                 Icon(AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.size(6.dp))
-                                Text("Copy Acc. No.", style = MaterialTheme.typography.labelMedium)
+                                Text(strings.copyAccBtn, style = MaterialTheme.typography.labelMedium)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -256,7 +257,7 @@ fun DonationSheet(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Text("Copy All", style = MaterialTheme.typography.labelMedium)
+                                Text(strings.copyAllBtn, style = MaterialTheme.typography.labelMedium)
                             }
                         }
 
@@ -278,7 +279,7 @@ fun DonationSheet(
                             ) {
                                 Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.size(8.dp))
-                                Text("Send Receipt / Say Hi on WhatsApp", fontWeight = FontWeight.SemiBold)
+                                Text(strings.whatsappReceiptBtn, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -290,7 +291,7 @@ fun DonationSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "This build has no local donation details configured. You can support the project by starring DocViewer, sharing it with friends, or contributing on GitHub!",
+                        text = strings.noDonationConfigured,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(14.dp),
@@ -306,21 +307,21 @@ fun DonationSheet(
             ) {
                 Icon(AppIcons.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.size(8.dp))
-                Text("Star or Inspect Source on GitHub")
+                Text(strings.starGithubBtn)
             }
 
             TextButton(
                 onClick = { openSafeUrl("$GitHubUrl/releases/latest") },
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
-                Text("Check for Updates (Current: v${com.example.docviewer.BuildConfig.VERSION_NAME})")
+                Text("${strings.checkUpdatesLabel} (v${com.example.docviewer.BuildConfig.VERSION_NAME})")
             }
 
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
-                Text("Maybe Later")
+                Text(strings.maybeLaterBtn)
             }
         }
     }
