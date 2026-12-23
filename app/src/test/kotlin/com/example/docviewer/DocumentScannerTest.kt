@@ -66,4 +66,21 @@ class DocumentScannerTest {
         )
         assertEquals(0, DocumentEdgeScanner.readJpegExifRotationDegrees(crafted))
     }
+
+    @Test
+    fun `rotated90CW preserves strict convexity and cycles four corners clockwise`() {
+        val q = DocumentQuad(
+            topLeft = NormalizedPoint(0.1f, 0.2f),
+            topRight = NormalizedPoint(0.8f, 0.2f),
+            bottomRight = NormalizedPoint(0.85f, 0.9f),
+            bottomLeft = NormalizedPoint(0.15f, 0.85f),
+        )
+        val r = q.rotated90CW()
+        assertTrue(r.isStrictlyConvex())
+        assertEquals(1f - 0.85f, r.topLeft.x, 0.001f)
+        assertEquals(0.15f, r.topLeft.y, 0.001f)
+        val r4 = r.rotated90CW().rotated90CW().rotated90CW()
+        assertEquals(q.topLeft.x, r4.topLeft.x, 0.001f)
+        assertEquals(q.topLeft.y, r4.topLeft.y, 0.001f)
+    }
 }

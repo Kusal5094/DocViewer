@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.example.docviewer.model.DocumentContent
 import com.example.docviewer.model.DocumentType
 import com.example.docviewer.parser.DocumentLoader
@@ -90,7 +91,10 @@ class DocumentLoaderInstrumentedTest {
     }
 
     private fun createTestFixture(type: DocumentType): Uri {
-        val dir = File(context.cacheDir, "test_fixtures").apply { mkdirs() }
+        // Use the test APK's own cache dir so DocumentLoader.isSafeExternalUri() treats it as an
+        // external test file without weakening production security checks.
+        val fixtureContext = InstrumentationRegistry.getInstrumentation().context
+        val dir = File(fixtureContext.cacheDir, "test_fixtures").apply { mkdirs() }
         val file = when (type) {
             DocumentType.PDF -> File(dir, "fixture.pdf").also { writePdf(it) }
             DocumentType.DOCX -> File(dir, "fixture.docx").also { writeDocx(it) }

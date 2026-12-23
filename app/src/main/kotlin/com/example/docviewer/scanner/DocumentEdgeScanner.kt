@@ -53,6 +53,16 @@ data class DocumentQuad(
         return true
     }
 
+    /**
+     * Rotates the quad 90° clockwise to match a 90° clockwise rotated bitmap.
+     */
+    fun rotated90CW(): DocumentQuad = DocumentQuad(
+        topLeft = NormalizedPoint(1f - bottomLeft.y, bottomLeft.x),
+        topRight = NormalizedPoint(1f - topLeft.y, topLeft.x),
+        bottomRight = NormalizedPoint(1f - topRight.y, topRight.x),
+        bottomLeft = NormalizedPoint(1f - bottomRight.y, bottomRight.x),
+    )
+
     companion object {
         fun defaultInset(margin: Float = 0.07f): DocumentQuad = DocumentQuad(
             topLeft = NormalizedPoint(margin, margin),
@@ -272,9 +282,17 @@ object DocumentEdgeScanner {
                             if (e > 70) strongCount++
                         }
                     }
-                    // Require continuous edge support across at least 35% of sampled points
+                    // Require continuous edge support and gently bias toward outer perimeter lines
+                    // so bold inner boxes on book covers don't steal the outer document boundary.
                     val coverage = strongCount / (span * 0.5f)
-                    val weighted = score * (0.5f + coverage.coerceAtMost(1f))
+                    val isTopHalf = (yStart + yEnd) < h
+                    val distFromCenter = if (isTopHalf) {
+                        ((h * 0.5f - yc) / (h * 0.5f)).coerceIn(0f, 1f)
+                    } else {
+                        ((yc - h * 0.5f) / (h * 0.5f)).coerceIn(0f, 1f)
+                    }
+                    val outerBias = 1f + 0.30f * distFromCenter
+                    val weighted = score * (0.5f + coverage.coerceAtMost(1f)) * outerBias
                     if (weighted > bestScore && coverage > 0.32f) {
                         bestScore = weighted
                         bestM = m
@@ -317,7 +335,14 @@ object DocumentEdgeScanner {
                         }
                     }
                     val coverage = strongCount / (span * 0.5f)
-                    val weighted = score * (0.5f + coverage.coerceAtMost(1f))
+                    val isLeftHalf = (xStart + xEnd) < w
+                    val distFromCenter = if (isLeftHalf) {
+                        ((w * 0.5f - xc) / (w * 0.5f)).coerceIn(0f, 1f)
+                    } else {
+                        ((xc - w * 0.5f) / (w * 0.5f)).coerceIn(0f, 1f)
+                    }
+                    val outerBias = 1f + 0.28f * distFromCenter
+                    val weighted = score * (0.5f + coverage.coerceAtMost(1f)) * outerBias
                     if (weighted > bestScore && coverage > 0.32f) {
                         bestScore = weighted
                         bestM = m
@@ -624,6 +649,26 @@ object DocumentEdgeScanner {
         val baos = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, baos)
         return baos.toByteArray()
+    }
+
+    /**
+     * Returns a new bitmap rotated 90° clockwise (or counter-clockwise) without recycling source.
+     */
+    fun rotateBitmap90(source: Bitmap, clockwise: Boolean = true): Bitmap {
+        val m = Matrix().apply { postRotate(if (clockwise) 90f else -90f) }
+        return Bitmap.createBitmap(source, 0, 0, source.width, source.height, m, true)
+    }
+
+    /**
+     * Returns a freshly enhanced copy of a base cropped bitmap so filters stay 100% non-destructive.
+     */
+    fun applyFilterCopy(baseBitmap: Bitmap, filter: ScanEnhanceFilter): Bitmap {
+        val copy = baseBitmap.copy(Bitmap.Config.ARGB_8888, true)
+            ?: Bitmap.createBitmap(baseBitmap.width, baseBitmap.height, Bitmap.Config.ARGB_8888).also {
+                Canvas(it).drawBitmap(baseBitmap, 0f, 0f, null)
+            }
+        applyScanEnhancementInPlace(copy, filter)
+        return copy
     }
 
     /**

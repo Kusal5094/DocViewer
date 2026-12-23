@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -102,6 +103,7 @@ import com.example.docviewer.scanner.NormalizedPoint
 import com.example.docviewer.scanner.ScanEnhanceFilter
 import com.example.docviewer.scanner.ScanMode
 import com.example.docviewer.ui.AppIcons
+import com.example.docviewer.ui.PrintHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +123,8 @@ data class ScanOutputResult(
 )
 
 private enum class ScannerStage { CAPTURE, CROP, REVIEW }
+
+private const val MAX_BATCH_IMPORT_PAGES = 12
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -143,6 +147,7 @@ fun DocumentScannerDialog(
     var stageName by rememberSaveable { mutableStateOf(ScannerStage.CAPTURE.name) }
     val stage = runCatching { ScannerStage.valueOf(stageName) }.getOrDefault(ScannerStage.CAPTURE)
     var isProcessing by remember { mutableStateOf(false) }
+    var processingLabel by remember { mutableStateOf("Processing scan...") }
     var showDiscardConfirm by remember { mutableStateOf(false) }
 
     // Raw bitmap currently being cropped (never manually recycled while Compose renders it)
@@ -152,19 +157,23 @@ fun DocumentScannerDialog(
     val selectedFilter = runCatching { ScanEnhanceFilter.valueOf(selectedFilterName) }
         .getOrDefault(ScanEnhanceFilter.MAGIC_ENHANCE)
 
-    // Disk-backed cropped page file paths (survive low-RAM Camera kill & avoid holding 15x13MB raw bitmaps in RAM)
-    var docPagePaths by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    // Non-destructive disk-backed base (unfiltered warped) JPEGs + per-page filter names
+    // so users can switch Original / Magic Color / B&W Scan losslessly on Scan Ready!
+    var docBasePagePaths by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var docPageFilters by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var reviewPageIndex by rememberSaveable { mutableIntStateOf(0) }
-    var idFrontPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var idBackPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var composedIdPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var idFrontBasePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var idBackBasePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var idFilterName by rememberSaveable { mutableStateOf(ScanEnhanceFilter.MAGIC_ENHANCE.name) }
     var capturingIdSide by rememberSaveable { mutableIntStateOf(0) }
     var pendingCameraUriStr by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // If Activity recreated while in CROP without pendingRawBitmap in memory, fall back safely to REVIEW or CAPTURE
+    val hasIdPairReady = idFrontBasePath != null && idBackBasePath != null
+
+    // If Activity recreated while in CROP without pendingRawBitmap in memory, fall back safely
     val effectiveStage = if (stage == ScannerStage.CROP && pendingRawBitmap == null) {
-        if ((scanMode == ScanMode.DOCUMENT && docPagePaths.isNotEmpty()) ||
-            (scanMode == ScanMode.ID_CARD_TWO_SIDES && composedIdPath != null)
+        if ((scanMode == ScanMode.DOCUMENT && docBasePagePaths.isNotEmpty()) ||
+            (scanMode == ScanMode.ID_CARD_TWO_SIDES && hasIdPairReady)
         ) {
             ScannerStage.REVIEW
         } else {
@@ -174,25 +183,79 @@ fun DocumentScannerDialog(
         stage
     }
 
-    val safeReviewIdx = if (docPagePaths.isEmpty()) 0 else reviewPageIndex.coerceIn(0, docPagePaths.lastIndex)
-    val activePreviewPath = if (effectiveStage == ScannerStage.REVIEW) {
-        if (scanMode == ScanMode.ID_CARD_TWO_SIDES) composedIdPath else docPagePaths.getOrNull(safeReviewIdx)
+    val safeReviewIdx = if (docBasePagePaths.isEmpty()) 0 else reviewPageIndex.coerceIn(0, docBasePagePaths.lastIndex)
+    val activeDocBasePath = if (effectiveStage == ScannerStage.REVIEW && scanMode == ScanMode.DOCUMENT) {
+        docBasePagePaths.getOrNull(safeReviewIdx)
     } else {
         null
     }
-    val previewBitmap by produceState<Bitmap?>(initialValue = null, key1 = activePreviewPath) {
-        value = if (activePreviewPath != null) {
-            withContext(Dispatchers.IO) { decodePreviewBitmap(activePreviewPath, maxDim = 1400) }
-        } else {
-            null
+    val activeDocFilter = runCatching {
+        ScanEnhanceFilter.valueOf(docPageFilters.getOrNull(safeReviewIdx) ?: selectedFilterName)
+    }.getOrDefault(ScanEnhanceFilter.MAGIC_ENHANCE)
+    val activeIdFilter = runCatching { ScanEnhanceFilter.valueOf(idFilterName) }
+        .getOrDefault(ScanEnhanceFilter.MAGIC_ENHANCE)
+    val activeReviewFilter = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) activeIdFilter else activeDocFilter
+
+    // Live non-destructive preview on Scan Ready (re-renders smoothly whenever filter/page/rotation changes)
+    val previewBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        effectiveStage,
+        scanModeName,
+        activeDocBasePath,
+        activeDocFilter,
+        idFrontBasePath,
+        idBackBasePath,
+        activeIdFilter,
+    ) {
+        if (effectiveStage != ScannerStage.REVIEW) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
+                val fPath = idFrontBasePath
+                val bPath = idBackBasePath
+                if (fPath == null || bPath == null) return@withContext null
+                val fBase = decodePreviewBitmap(fPath, maxDim = 1100)
+                val bBase = decodePreviewBitmap(bPath, maxDim = 1100)
+                if (fBase != null && bBase != null) {
+                    var fEnh: Bitmap? = null
+                    var bEnh: Bitmap? = null
+                    try {
+                        fEnh = if (activeIdFilter == ScanEnhanceFilter.ORIGINAL) fBase else DocumentEdgeScanner.applyFilterCopy(fBase, activeIdFilter)
+                        bEnh = if (activeIdFilter == ScanEnhanceFilter.ORIGINAL) bBase else DocumentEdgeScanner.applyFilterCopy(bBase, activeIdFilter)
+                        DocumentEdgeScanner.composeTwoSideIdCardSheet(fEnh, bEnh)
+                    } finally {
+                        if (fEnh != null && fEnh !== fBase) fEnh.recycle()
+                        if (bEnh != null && bEnh !== bBase) bEnh.recycle()
+                        fBase.recycle()
+                        bBase.recycle()
+                    }
+                } else {
+                    fBase?.recycle()
+                    bBase?.recycle()
+                    null
+                }
+            } else {
+                val path = activeDocBasePath ?: return@withContext null
+                val base = decodePreviewBitmap(path, maxDim = 1400) ?: return@withContext null
+                if (activeDocFilter == ScanEnhanceFilter.ORIGINAL) {
+                    base
+                } else {
+                    try {
+                        DocumentEdgeScanner.applyFilterCopy(base, activeDocFilter)
+                    } finally {
+                        base.recycle()
+                    }
+                }
+            }
         }
     }
 
-    val hasAnyScannedWork = docPagePaths.isNotEmpty() || idFrontPath != null || idBackPath != null || composedIdPath != null
+    val hasAnyScannedWork = docBasePagePaths.isNotEmpty() || idFrontBasePath != null || idBackBasePath != null
 
     fun cleanupAndDismiss() {
         val dir = scannerSessionDir(context, sessionId)
-        // Detach from dialog scope so onDismiss() does not cancel cache directory deletion
         CoroutineScope(Dispatchers.IO).launch { runCatching { dir.deleteRecursively() } }
         onDismiss()
     }
@@ -201,8 +264,8 @@ fun DocumentScannerDialog(
         if (isProcessing) return
         if (effectiveStage == ScannerStage.CROP) {
             pendingRawBitmap = null
-            stageName = if ((scanMode == ScanMode.DOCUMENT && docPagePaths.isNotEmpty()) ||
-                (scanMode == ScanMode.ID_CARD_TWO_SIDES && composedIdPath != null)
+            stageName = if ((scanMode == ScanMode.DOCUMENT && docBasePagePaths.isNotEmpty()) ||
+                (scanMode == ScanMode.ID_CARD_TWO_SIDES && hasIdPairReady)
             ) {
                 ScannerStage.REVIEW.name
             } else {
@@ -217,6 +280,7 @@ fun DocumentScannerDialog(
 
     fun loadCapturedUri(uri: Uri, deleteTempFileAfterDecode: Boolean = false) {
         if (isProcessing) return
+        processingLabel = "Detecting document edges..."
         isProcessing = true
         scope.launch {
             try {
@@ -250,6 +314,73 @@ fun DocumentScannerDialog(
         }
     }
 
+    fun batchImportUris(uris: List<Uri>) {
+        if (isProcessing || uris.isEmpty()) return
+        val limited = uris.take(MAX_BATCH_IMPORT_PAGES)
+        processingLabel = "Auto-scanning ${limited.size} photo(s)..."
+        isProcessing = true
+        val filterName = selectedFilterName
+        scope.launch {
+            try {
+                val sessionDir = scannerSessionDir(context, sessionId)
+                val addedPaths = withContext(Dispatchers.Default) {
+                    val paths = mutableListOf<String>()
+                    for ((i, uri) in limited.withIndex()) {
+                        val raw = runCatching {
+                            DocumentEdgeScanner.loadOrientedBitmap(context, uri, maxDim = 1800)
+                        }.getOrNull() ?: continue
+                        try {
+                            val quad = runCatching { DocumentEdgeScanner.detectDocumentQuad(raw) }
+                                .getOrDefault(DocumentQuad.defaultInset())
+                            val croppedBase = DocumentEdgeScanner.warpPerspectiveCrop(
+                                source = raw,
+                                quad = quad,
+                                isIdCard = false,
+                                filter = ScanEnhanceFilter.ORIGINAL,
+                            )
+                            try {
+                                val path = writeBitmapToSessionJpeg(
+                                    sessionDir,
+                                    "base_${System.currentTimeMillis()}_$i.jpg",
+                                    croppedBase,
+                                    quality = 93,
+                                )
+                                paths.add(path)
+                            } finally {
+                                croppedBase.recycle()
+                            }
+                        } finally {
+                            raw.recycle()
+                        }
+                    }
+                    paths
+                }
+                if (addedPaths.isEmpty()) {
+                    Toast.makeText(context, "Could not import selected photos.", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val startIdx = docBasePagePaths.size
+                docBasePagePaths = docBasePagePaths + addedPaths
+                docPageFilters = docPageFilters + List(addedPaths.size) { filterName }
+                reviewPageIndex = startIdx
+                stageName = ScannerStage.REVIEW.name
+                if (uris.size > MAX_BATCH_IMPORT_PAGES) {
+                    Toast.makeText(
+                        context,
+                        "Imported first $MAX_BATCH_IMPORT_PAGES photos.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                Toast.makeText(context, "Batch import failed. Please try again.", Toast.LENGTH_SHORT).show()
+            } finally {
+                isProcessing = false
+            }
+        }
+    }
+
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
     ) { success: Boolean ->
@@ -273,6 +404,18 @@ fun DocumentScannerDialog(
         }
     }
 
+    val pickMultipleGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents(),
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            if (uris.size == 1) {
+                loadCapturedUri(uris.first())
+            } else {
+                batchImportUris(uris)
+            }
+        }
+    }
+
     fun launchCamera() {
         if (isProcessing) return
         runCatching {
@@ -284,86 +427,150 @@ fun DocumentScannerDialog(
         }
     }
 
-    fun confirmCrop() {
-        if (isProcessing) return
+    fun rotateCurrentCropBitmap() {
         val raw = pendingRawBitmap ?: return
+        if (isProcessing) return
+        processingLabel = "Rotating..."
         isProcessing = true
-        val isId = scanMode == ScanMode.ID_CARD_TWO_SIDES
-        val quad = detectedQuad
-        val filter = selectedFilter
-        val side = capturingIdSide
-        val existingFrontPath = idFrontPath
-        val existingBackPath = idBackPath
+        val prevQuad = detectedQuad
+        scope.launch {
+            try {
+                val rotated = withContext(Dispatchers.Default) {
+                    DocumentEdgeScanner.rotateBitmap90(raw, clockwise = true)
+                }
+                pendingRawBitmap = rotated
+                detectedQuad = prevQuad.rotated90CW()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                Toast.makeText(context, "Could not rotate image.", Toast.LENGTH_SHORT).show()
+            } finally {
+                isProcessing = false
+            }
+        }
+    }
+
+    fun rotateCurrentReviewPage() {
+        if (isProcessing || scanMode != ScanMode.DOCUMENT) return
+        val path = docBasePagePaths.getOrNull(safeReviewIdx) ?: return
+        processingLabel = "Rotating page..."
+        isProcessing = true
+        val idx = safeReviewIdx
         scope.launch {
             try {
                 val sessionDir = scannerSessionDir(context, sessionId)
-                val savedPath = withContext(Dispatchers.Default) {
-                    val cropped = DocumentEdgeScanner.warpPerspectiveCrop(raw, quad, isIdCard = isId, filter = filter)
+                val newPath = withContext(Dispatchers.Default) {
+                    val bmp = BitmapFactory.decodeFile(path) ?: return@withContext null
+                    val rotated = try {
+                        DocumentEdgeScanner.rotateBitmap90(bmp, clockwise = true)
+                    } finally {
+                        bmp.recycle()
+                    }
+                    try {
+                        writeBitmapToSessionJpeg(
+                            sessionDir,
+                            "base_${System.currentTimeMillis()}_r.jpg",
+                            rotated,
+                            quality = 93,
+                        )
+                    } finally {
+                        rotated.recycle()
+                    }
+                }
+                if (newPath != null) {
+                    val updated = docBasePagePaths.toMutableList()
+                    if (idx in updated.indices) {
+                        updated[idx] = newPath
+                        docBasePagePaths = updated
+                        scope.launch(Dispatchers.IO) { runCatching { File(path).delete() } }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                Toast.makeText(context, "Could not rotate page.", Toast.LENGTH_SHORT).show()
+            } finally {
+                isProcessing = false
+            }
+        }
+    }
+
+    fun moveCurrentReviewPage(delta: Int) {
+        if (isProcessing || scanMode != ScanMode.DOCUMENT) return
+        val from = safeReviewIdx
+        val to = from + delta
+        if (from !in docBasePagePaths.indices || to !in docBasePagePaths.indices) return
+        val nextPaths = docBasePagePaths.toMutableList()
+        val nextFilters = docPageFilters.toMutableList()
+        while (nextFilters.size < nextPaths.size) nextFilters.add(selectedFilterName)
+        val tmpP = nextPaths[from]
+        nextPaths[from] = nextPaths[to]
+        nextPaths[to] = tmpP
+        val tmpF = nextFilters[from]
+        nextFilters[from] = nextFilters[to]
+        nextFilters[to] = tmpF
+        docBasePagePaths = nextPaths
+        docPageFilters = nextFilters
+        reviewPageIndex = to
+    }
+
+    fun confirmCrop() {
+        if (isProcessing) return
+        val raw = pendingRawBitmap ?: return
+        processingLabel = "Cropping & enhancing..."
+        isProcessing = true
+        val isId = scanMode == ScanMode.ID_CARD_TWO_SIDES
+        val quad = detectedQuad
+        val filterName = selectedFilterName
+        val side = capturingIdSide
+        val existingFrontPath = idFrontBasePath
+        val existingBackPath = idBackBasePath
+        scope.launch {
+            try {
+                val sessionDir = scannerSessionDir(context, sessionId)
+                // Always persist the unenhanced warped base image so filters remain 100% reversible
+                val savedBasePath = withContext(Dispatchers.Default) {
+                    val croppedBase = DocumentEdgeScanner.warpPerspectiveCrop(
+                        source = raw,
+                        quad = quad,
+                        isIdCard = isId,
+                        filter = ScanEnhanceFilter.ORIGINAL,
+                    )
                     try {
                         val fileName = if (isId) {
-                            "id_${if (side == 0) "front" else "back"}_${System.currentTimeMillis()}.jpg"
+                            "id_base_${if (side == 0) "front" else "back"}_${System.currentTimeMillis()}.jpg"
                         } else {
-                            "page_${System.currentTimeMillis()}.jpg"
+                            "base_${System.currentTimeMillis()}.jpg"
                         }
-                        writeBitmapToSessionJpeg(sessionDir, fileName, cropped, quality = 92)
+                        writeBitmapToSessionJpeg(sessionDir, fileName, croppedBase, quality = 93)
                     } finally {
-                        cropped.recycle()
+                        croppedBase.recycle()
                     }
                 }
                 pendingRawBitmap = null
 
                 if (isId) {
-                    val nextFrontPath = if (side == 0) savedPath else existingFrontPath
-                    val nextBackPath = if (side == 1) savedPath else existingBackPath
+                    idFilterName = filterName
+                    val nextFront = if (side == 0) savedBasePath else existingFrontPath
+                    val nextBack = if (side == 1) savedBasePath else existingBackPath
                     if (side == 0) {
-                        idFrontPath = savedPath
+                        idFrontBasePath = savedBasePath
                         capturingIdSide = 1
                     } else {
-                        idBackPath = savedPath
+                        idBackBasePath = savedBasePath
                     }
-
-                    if (nextFrontPath != null && nextBackPath != null) {
-                        val composedPath = withContext(Dispatchers.Default) {
-                            val fBmp = BitmapFactory.decodeFile(nextFrontPath)
-                            val bBmp = BitmapFactory.decodeFile(nextBackPath)
-                            if (fBmp != null && bBmp != null) {
-                                try {
-                                    val sheet = DocumentEdgeScanner.composeTwoSideIdCardSheet(fBmp, bBmp)
-                                    try {
-                                        writeBitmapToSessionJpeg(
-                                            sessionDir,
-                                            "id_sheet_${System.currentTimeMillis()}.jpg",
-                                            sheet,
-                                            quality = 92,
-                                        )
-                                    } finally {
-                                        sheet.recycle()
-                                    }
-                                } finally {
-                                    fBmp.recycle()
-                                    bBmp.recycle()
-                                }
-                            } else {
-                                fBmp?.recycle()
-                                bBmp?.recycle()
-                                null
-                            }
-                        }
-                        if (composedPath != null) {
-                            composedIdPath = composedPath
-                            stageName = ScannerStage.REVIEW.name
-                        } else {
-                            capturingIdSide = 0
-                            stageName = ScannerStage.CAPTURE.name
-                        }
+                    if (nextFront != null && nextBack != null) {
+                        stageName = ScannerStage.REVIEW.name
                     } else {
-                        capturingIdSide = if (nextFrontPath == null) 0 else 1
+                        capturingIdSide = if (nextFront == null) 0 else 1
                         stageName = ScannerStage.CAPTURE.name
                     }
                 } else {
-                    val updated = docPagePaths + savedPath
-                    docPagePaths = updated
-                    reviewPageIndex = updated.lastIndex
+                    val updatedPaths = docBasePagePaths + savedBasePath
+                    val updatedFilters = docPageFilters + filterName
+                    docBasePagePaths = updatedPaths
+                    docPageFilters = updatedFilters
+                    reviewPageIndex = updatedPaths.lastIndex
                     stageName = ScannerStage.REVIEW.name
                 }
             } catch (e: CancellationException) {
@@ -376,57 +583,86 @@ fun DocumentScannerDialog(
         }
     }
 
-    fun buildAndEmitOutput(needPng: Boolean, consumer: (ScanOutputResult) -> Unit) {
+    fun buildAndEmitOutput(
+        needPng: Boolean,
+        clearSessionAfter: Boolean = true,
+        consumer: (ScanOutputResult) -> Unit,
+    ) {
         if (isProcessing) return
+        processingLabel = "Applying enhancement..."
         isProcessing = true
         val isId = scanMode == ScanMode.ID_CARD_TWO_SIDES
         val selectedDocIdx = reviewPageIndex
-        val pagePathsSnap = docPagePaths
-        val composedSnap = composedIdPath
+        val basePathsSnap = docBasePagePaths
+        val filtersSnap = docPageFilters
+        val frontSnap = idFrontBasePath
+        val backSnap = idBackBasePath
+        val idFilterSnap = activeIdFilter
+        val fallbackFilterName = selectedFilterName
+
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.Default) {
                     if (isId) {
-                        val sheetPath = composedSnap ?: return@withContext null
-                        val file = File(sheetPath)
-                        if (!file.exists()) return@withContext null
-                        val jpegBytes = file.readBytes()
-                        val pngBytes = if (needPng) {
-                            val bmp = BitmapFactory.decodeFile(sheetPath) ?: return@withContext null
-                            try {
-                                DocumentEdgeScanner.bitmapToPngBytes(bmp)
-                            } finally {
-                                bmp.recycle()
-                            }
-                        } else {
-                            ByteArray(0)
+                        val fPath = frontSnap ?: return@withContext null
+                        val bPath = backSnap ?: return@withContext null
+                        val fBase = BitmapFactory.decodeFile(fPath) ?: return@withContext null
+                        val bBase = BitmapFactory.decodeFile(bPath) ?: run {
+                            fBase.recycle()
+                            return@withContext null
                         }
-                        ScanOutputResult(
-                            pageJpegBytes = listOf(jpegBytes),
-                            primaryPngBytes = pngBytes,
-                            title = "ID_Card_Front_Back",
-                            isTwoSideIdCard = true,
-                        )
+                        var fEnh: Bitmap? = null
+                        var bEnh: Bitmap? = null
+                        var sheet: Bitmap? = null
+                        try {
+                            fEnh = if (idFilterSnap == ScanEnhanceFilter.ORIGINAL) fBase else DocumentEdgeScanner.applyFilterCopy(fBase, idFilterSnap)
+                            bEnh = if (idFilterSnap == ScanEnhanceFilter.ORIGINAL) bBase else DocumentEdgeScanner.applyFilterCopy(bBase, idFilterSnap)
+                            sheet = DocumentEdgeScanner.composeTwoSideIdCardSheet(fEnh, bEnh)
+                            val jpegBytes = DocumentEdgeScanner.bitmapToJpegBytes(sheet, quality = 92)
+                            val pngBytes = if (needPng) DocumentEdgeScanner.bitmapToPngBytes(sheet) else ByteArray(0)
+                            ScanOutputResult(
+                                pageJpegBytes = listOf(jpegBytes),
+                                primaryPngBytes = pngBytes,
+                                title = "ID_Card_Front_Back",
+                                isTwoSideIdCard = true,
+                            )
+                        } finally {
+                            sheet?.recycle()
+                            if (fEnh != null && fEnh !== fBase) fEnh.recycle()
+                            if (bEnh != null && bEnh !== bBase) bEnh.recycle()
+                            fBase.recycle()
+                            bBase.recycle()
+                        }
                     } else {
-                        val validPaths = pagePathsSnap.filter { File(it).exists() }
-                        if (validPaths.isEmpty()) return@withContext null
-                        val safeIdx = selectedDocIdx.coerceIn(0, validPaths.lastIndex)
-                        val jpegs = if (needPng) {
-                            listOf(File(validPaths[safeIdx]).readBytes())
-                        } else {
-                            validPaths.map { File(it).readBytes() }
-                        }
-                        val pngBytes = if (needPng) {
-                            val bmp = BitmapFactory.decodeFile(validPaths[safeIdx]) ?: return@withContext null
-                            try {
-                                DocumentEdgeScanner.bitmapToPngBytes(bmp)
-                            } finally {
-                                bmp.recycle()
+                        val validPairs = basePathsSnap.mapIndexedNotNull { idx, p ->
+                            if (File(p).exists()) {
+                                val fn = filtersSnap.getOrNull(idx) ?: fallbackFilterName
+                                p to runCatching { ScanEnhanceFilter.valueOf(fn) }.getOrDefault(ScanEnhanceFilter.MAGIC_ENHANCE)
+                            } else {
+                                null
                             }
-                        } else {
-                            ByteArray(0)
                         }
-                        val title = if (validPaths.size > 1) "Scanned_Page_${safeIdx + 1}" else "Scanned_Document"
+                        if (validPairs.isEmpty()) return@withContext null
+                        val safeIdx = selectedDocIdx.coerceIn(0, validPairs.lastIndex)
+                        val targetPairs = if (needPng) listOf(validPairs[safeIdx]) else validPairs
+                        val jpegs = mutableListOf<ByteArray>()
+                        var pngBytes = ByteArray(0)
+                        for ((p, flt) in targetPairs) {
+                            val base = BitmapFactory.decodeFile(p) ?: continue
+                            var enh: Bitmap? = null
+                            try {
+                                enh = if (flt == ScanEnhanceFilter.ORIGINAL) base else DocumentEdgeScanner.applyFilterCopy(base, flt)
+                                jpegs.add(DocumentEdgeScanner.bitmapToJpegBytes(enh, quality = 92))
+                                if (needPng && pngBytes.isEmpty()) {
+                                    pngBytes = DocumentEdgeScanner.bitmapToPngBytes(enh)
+                                }
+                            } finally {
+                                if (enh != null && enh !== base) enh.recycle()
+                                base.recycle()
+                            }
+                        }
+                        if (jpegs.isEmpty()) return@withContext null
+                        val title = if (validPairs.size > 1) "Scanned_Page_${safeIdx + 1}" else "Scanned_Document"
                         ScanOutputResult(
                             pageJpegBytes = jpegs,
                             primaryPngBytes = pngBytes,
@@ -436,8 +672,10 @@ fun DocumentScannerDialog(
                     }
                 }
                 if (result != null) {
-                    val dir = scannerSessionDir(context, sessionId)
-                    withContext(Dispatchers.IO) { runCatching { dir.deleteRecursively() } }
+                    if (clearSessionAfter) {
+                        val dir = scannerSessionDir(context, sessionId)
+                        withContext(Dispatchers.IO) { runCatching { dir.deleteRecursively() } }
+                    }
                     consumer(result)
                 } else {
                     Toast.makeText(context, "Scanned image is no longer available. Please rescan.", Toast.LENGTH_SHORT).show()
@@ -452,8 +690,7 @@ fun DocumentScannerDialog(
         }
     }
 
-    // Render directly inside the Activity window (instead of a separate Dialog window)
-    // so Android 15 edge-to-edge status/navigation bar insets always deliver accurately.
+    // Render directly inside the Activity window so Android 15 edge-to-edge insets always deliver accurately.
     BackHandler { requestBackOrClose() }
 
     Box(
@@ -469,619 +706,721 @@ fun DocumentScannerDialog(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
-                    TopAppBar(
-                        navigationIcon = {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(
+                            enabled = !isProcessing,
+                            onClick = { requestBackOrClose() },
+                        ) {
+                            Icon(AppIcons.Close, contentDescription = "Close scanner")
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = when (effectiveStage) {
+                                    ScannerStage.CAPTURE -> "Smart Scanner"
+                                    ScannerStage.CROP -> "Adjust Corners"
+                                    ScannerStage.REVIEW -> "Scan Ready"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
+                                    "ID Card / Driving License (Front & Back)"
+                                } else {
+                                    "Auto Edge Detection & Perspective Crop"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    actions = {
+                        if (effectiveStage == ScannerStage.CROP && pendingRawBitmap != null) {
                             IconButton(
                                 enabled = !isProcessing,
-                                onClick = { requestBackOrClose() },
+                                onClick = { rotateCurrentCropBitmap() },
                             ) {
-                                Icon(AppIcons.Close, contentDescription = "Close scanner")
+                                Icon(AppIcons.RotateRight, contentDescription = "Rotate 90 degrees")
                             }
-                        },
-                        title = {
-                            Column {
+                            Button(
+                                enabled = !isProcessing,
+                                onClick = { confirmCrop() },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(end = 8.dp),
+                            ) {
                                 Text(
-                                    text = when (effectiveStage) {
-                                        ScannerStage.CAPTURE -> "Smart Scanner"
-                                        ScannerStage.CROP -> "Adjust Corners"
-                                        ScannerStage.REVIEW -> "Scan Ready"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
-                                        "ID Card / Driving License (Front & Back)"
+                                    text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES && capturingIdSide == 0 && idBackBasePath == null) {
+                                        "Next: Back"
                                     } else {
-                                        "Auto Edge Detection & Perspective Crop"
+                                        "Done"
                                     },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = FontWeight.Bold,
                                 )
                             }
-                        },
-                        actions = {
-                            if (effectiveStage == ScannerStage.CROP && pendingRawBitmap != null) {
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                if (effectiveStage == ScannerStage.CROP && pendingRawBitmap != null) {
+                    val rawBmp = pendingRawBitmap!!
+                    Surface(
+                        tonalElevation = 4.dp,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(
+                                    WindowInsets.navigationBars
+                                        .union(WindowInsets.displayCutout)
+                                        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                                )
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                            ) {
+                                for (filter in ScanEnhanceFilter.entries) {
+                                    FilterChip(
+                                        enabled = !isProcessing,
+                                        selected = selectedFilter == filter,
+                                        onClick = { selectedFilterName = filter.name },
+                                        label = { Text(filter.label) },
+                                    )
+                                }
+                                TextButton(
+                                    enabled = !isProcessing,
+                                    onClick = { detectedQuad = DocumentQuad.defaultInset(0.01f) },
+                                ) {
+                                    Text("Full")
+                                }
+                                TextButton(
+                                    enabled = !isProcessing,
+                                    onClick = {
+                                        if (isProcessing) return@TextButton
+                                        processingLabel = "Detecting edges..."
+                                        isProcessing = true
+                                        scope.launch {
+                                            try {
+                                                detectedQuad = withContext(Dispatchers.Default) {
+                                                    runCatching { DocumentEdgeScanner.detectDocumentQuad(rawBmp) }
+                                                        .getOrDefault(DocumentQuad.defaultInset())
+                                                }
+                                            } finally {
+                                                isProcessing = false
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Text("Auto")
+                                }
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedButton(
+                                    enabled = !isProcessing,
+                                    onClick = {
+                                        pendingRawBitmap = null
+                                        stageName = ScannerStage.CAPTURE.name
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Retake")
+                                }
                                 Button(
                                     enabled = !isProcessing,
                                     onClick = { confirmCrop() },
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    modifier = Modifier.padding(end = 8.dp),
+                                    modifier = Modifier.weight(1.5f),
                                 ) {
                                     Text(
-                                        text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES && capturingIdSide == 0 && idBackPath == null) {
-                                            "Next: Back"
+                                        text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES && capturingIdSide == 0 && idBackBasePath == null) {
+                                            "Crop Front → Back"
                                         } else {
-                                            "Done"
+                                            "Crop & Save"
                                         },
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }
                             }
-                        },
-                    )
-                },
-                bottomBar = {
-                    if (effectiveStage == ScannerStage.CROP && pendingRawBitmap != null) {
-                        val rawBmp = pendingRawBitmap!!
-                        Surface(
-                            tonalElevation = 4.dp,
-                            shadowElevation = 6.dp,
-                            modifier = Modifier.fillMaxWidth(),
+                        }
+                    }
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                when (effectiveStage) {
+                    ScannerStage.CAPTURE -> {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(20.dp),
                         ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .windowInsetsPadding(
-                                        WindowInsets.navigationBars
-                                            .union(WindowInsets.displayCutout)
-                                            .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-                                    )
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                ) {
-                                    for (filter in ScanEnhanceFilter.entries) {
-                                        FilterChip(
-                                            enabled = !isProcessing,
-                                            selected = selectedFilter == filter,
-                                            onClick = { selectedFilterName = filter.name },
-                                            label = { Text(filter.label) },
-                                        )
-                                    }
-                                    TextButton(
+                                for (mode in ScanMode.entries) {
+                                    FilterChip(
                                         enabled = !isProcessing,
-                                        onClick = { detectedQuad = DocumentQuad.defaultInset(0.01f) },
-                                    ) {
-                                        Text("Full")
-                                    }
-                                    TextButton(
-                                        enabled = !isProcessing,
+                                        selected = scanMode == mode,
                                         onClick = {
-                                            if (isProcessing) return@TextButton
-                                            isProcessing = true
-                                            scope.launch {
-                                                try {
-                                                    detectedQuad = withContext(Dispatchers.Default) {
-                                                        runCatching { DocumentEdgeScanner.detectDocumentQuad(rawBmp) }
-                                                            .getOrDefault(DocumentQuad.defaultInset())
-                                                    }
-                                                } finally {
-                                                    isProcessing = false
-                                                }
+                                            if (scanMode != mode) {
+                                                scanModeName = mode.name
+                                                capturingIdSide = 0
                                             }
                                         },
-                                    ) {
-                                        Text("Auto")
-                                    }
-                                }
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    OutlinedButton(
-                                        enabled = !isProcessing,
-                                        onClick = {
-                                            pendingRawBitmap = null
-                                            stageName = ScannerStage.CAPTURE.name
+                                        label = {
+                                            Text(
+                                                text = if (mode == ScanMode.DOCUMENT) "Document" else "ID Card (2 Sides)",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         },
                                         modifier = Modifier.weight(1f),
-                                    ) {
-                                        Text("Retake")
-                                    }
-                                    Button(
-                                        enabled = !isProcessing,
-                                        onClick = { confirmCrop() },
-                                        modifier = Modifier.weight(1.5f),
+                                    )
+                                }
+                            }
+
+                            if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(16.dp),
                                     ) {
                                         Text(
-                                            text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES && capturingIdSide == 0 && idBackPath == null) {
-                                                "Crop Front → Back"
+                                            text = if (capturingIdSide == 0) {
+                                                "Step 1 of 2 — Scan FRONT Side"
                                             } else {
-                                                "Crop & Save"
+                                                "Step 2 of 2 — Scan BACK Side"
                                             },
+                                            style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                        Text(
+                                            text = "Place your NIC or Driving License flat on a contrasting table. DocViewer detects the 4 corners, flattens perspective, and combines both sides onto one print-ready A4 sheet.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FilterChip(
+                                                enabled = !isProcessing,
+                                                selected = capturingIdSide == 0,
+                                                onClick = { capturingIdSide = 0 },
+                                                label = { Text(if (idFrontBasePath != null) "✓ Front Ready" else "1. Front") },
+                                            )
+                                            FilterChip(
+                                                enabled = !isProcessing,
+                                                selected = capturingIdSide == 1,
+                                                onClick = { capturingIdSide = 1 },
+                                                label = { Text(if (idBackBasePath != null) "✓ Back Ready" else "2. Back") },
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(16.dp),
+                                    ) {
+                                        Text(
+                                            text = if (docBasePagePaths.isEmpty()) {
+                                                "Scan Paper Document"
+                                            } else {
+                                                "Add Page ${docBasePagePaths.size + 1}"
+                                            },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                        Text(
+                                            text = "Capture with camera, pick a photo to adjust edges manually, or batch-import up to $MAX_BATCH_IMPORT_PAGES photos into one PDF.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Button(
+                                enabled = !isProcessing,
+                                onClick = { launchCamera() },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(vertical = 16.dp, horizontal = 20.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(22.dp))
+                                Spacer(modifier = Modifier.size(10.dp))
+                                Text(
+                                    text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
+                                        if (capturingIdSide == 0) "Capture Front Side with Camera" else "Capture Back Side with Camera"
+                                    } else {
+                                        "Capture with Camera"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+
+                            OutlinedButton(
+                                enabled = !isProcessing,
+                                onClick = { if (!isProcessing) pickGalleryLauncher.launch("image/*") },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(vertical = 14.dp, horizontal = 20.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.size(10.dp))
+                                Text("Choose Photo from Gallery")
+                            }
+
+                            if (scanMode == ScanMode.DOCUMENT) {
+                                FilledTonalButton(
+                                    enabled = !isProcessing,
+                                    onClick = { if (!isProcessing) pickMultipleGalleryLauncher.launch("image/*") },
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(vertical = 14.dp, horizontal = 20.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.size(10.dp))
+                                    Text("Batch Import Multiple Photos")
+                                }
+                            }
+
+                            if (scanMode == ScanMode.DOCUMENT && docBasePagePaths.isNotEmpty()) {
+                                TextButton(
+                                    enabled = !isProcessing,
+                                    onClick = { stageName = ScannerStage.REVIEW.name },
+                                ) {
+                                    Text("Back to Review (${docBasePagePaths.size} page(s))")
+                                }
+                            } else if (scanMode == ScanMode.ID_CARD_TWO_SIDES && hasIdPairReady) {
+                                TextButton(
+                                    enabled = !isProcessing,
+                                    onClick = { stageName = ScannerStage.REVIEW.name },
+                                ) {
+                                    Text("Back to Review (Front & Back Ready)")
+                                }
+                            }
+                        }
+                    }
+
+                    ScannerStage.CROP -> {
+                        val rawBmp = pendingRawBitmap
+                        if (rawBmp != null) {
+                            val cropImageBitmap = remember(rawBmp) { rawBmp.asImageBitmap() }
+                            val liveColorFilter = remember(selectedFilter) {
+                                DocumentEdgeScanner.previewColorMatrixValues(selectedFilter)
+                                    ?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
+                            }
+                            var activeHandle by remember { mutableIntStateOf(-1) }
+                            var loupeOnRight by remember { mutableStateOf(true) }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                            ) {
+                                Text(
+                                    text = "Drag any corner or edge bar to fine-tune • ${selectedFilter.label}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+
+                                BoxWithConstraints(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF0F172A)),
+                                ) {
+                                    val density = LocalDensity.current
+                                    val bmpRatio = (rawBmp.width.toFloat() / rawBmp.height.toFloat().coerceAtLeast(1f))
+                                        .coerceIn(0.35f, 2.8f)
+                                    val boxRatio = (maxWidth.value / maxHeight.value.coerceAtLeast(1f))
+                                    val fittedWidth = if (bmpRatio > boxRatio) maxWidth else maxHeight * bmpRatio
+                                    val fittedHeight = if (bmpRatio > boxRatio) maxWidth / bmpRatio else maxHeight
+                                    val fittedWidthPx = with(density) { fittedWidth.toPx() }
+                                    val fittedHeightPx = with(density) { fittedHeight.toPx() }
+
+                                    InteractiveQuadCropCanvas(
+                                        imageBitmap = cropImageBitmap,
+                                        previewColorFilter = liveColorFilter,
+                                        quad = detectedQuad,
+                                        activeHandle = activeHandle,
+                                        onActiveHandleChange = { idx, startXNormalized ->
+                                            if (idx >= 0 && activeHandle < 0) {
+                                                loupeOnRight = startXNormalized < 0.5f
+                                            }
+                                            activeHandle = idx
+                                        },
+                                        onQuadChange = { detectedQuad = it },
+                                        modifier = Modifier
+                                            .width(fittedWidth)
+                                            .height(fittedHeight),
+                                    )
+
+                                    if (activeHandle in 0..7) {
+                                        CornerMagnifierLoupe(
+                                            imageBitmap = cropImageBitmap,
+                                            quad = detectedQuad,
+                                            activeHandle = activeHandle,
+                                            fittedWidthPx = fittedWidthPx,
+                                            fittedHeightPx = fittedHeightPx,
+                                            modifier = Modifier
+                                                .align(if (loupeOnRight) Alignment.TopEnd else Alignment.TopStart)
+                                                .padding(12.dp),
                                         )
                                     }
                                 }
                             }
                         }
                     }
-                },
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    when (effectiveStage) {
-                        ScannerStage.CAPTURE -> {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
+
+                    ScannerStage.REVIEW -> {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(16.dp),
+                        ) {
+                            val bmp = previewBitmap
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                shadowElevation = 3.dp,
+                                color = Color.White,
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(20.dp),
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    for (mode in ScanMode.entries) {
-                                        FilterChip(
-                                            enabled = !isProcessing,
-                                            selected = scanMode == mode,
-                                            onClick = {
-                                                if (scanMode != mode) {
-                                                    scanModeName = mode.name
-                                                    capturingIdSide = 0
-                                                }
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = if (mode == ScanMode.DOCUMENT) "Document" else "ID Card (2 Sides)",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            },
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                    }
-                                }
-
-                                if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.padding(16.dp),
-                                        ) {
-                                            Text(
-                                                text = if (capturingIdSide == 0) {
-                                                    "Step 1 of 2 — Scan FRONT Side"
-                                                } else {
-                                                    "Step 2 of 2 — Scan BACK Side"
-                                                },
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            )
-                                            Text(
-                                                text = "Place your NIC or Driving License flat on a contrasting table. DocViewer automatically detects the 4 corners, flattens perspective, and combines both sides onto one crisp page.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                                            )
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                FilterChip(
-                                                    enabled = !isProcessing,
-                                                    selected = capturingIdSide == 0,
-                                                    onClick = { capturingIdSide = 0 },
-                                                    label = { Text(if (idFrontPath != null) "✓ Front Ready" else "1. Front") },
-                                                )
-                                                FilterChip(
-                                                    enabled = !isProcessing,
-                                                    selected = capturingIdSide == 1,
-                                                    onClick = { capturingIdSide = 1 },
-                                                    label = { Text(if (idBackPath != null) "✓ Back Ready" else "2. Back") },
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.padding(16.dp),
-                                        ) {
-                                            Text(
-                                                text = if (docPagePaths.isEmpty()) {
-                                                    "Scan Paper Document"
-                                                } else {
-                                                    "Add Page ${docPagePaths.size + 1}"
-                                                },
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            )
-                                            Text(
-                                                text = "Take a photo or pick from Gallery. Edges are auto-detected and perspective-cropped into a sharp PDF or PNG.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                Button(
-                                    enabled = !isProcessing,
-                                    onClick = { launchCamera() },
-                                    shape = RoundedCornerShape(14.dp),
-                                    contentPadding = PaddingValues(vertical = 16.dp, horizontal = 20.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(AppIcons.Camera, contentDescription = null, modifier = Modifier.size(22.dp))
-                                    Spacer(modifier = Modifier.size(10.dp))
-                                    Text(
-                                        text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
-                                            if (capturingIdSide == 0) "Capture Front Side with Camera" else "Capture Back Side with Camera"
-                                        } else {
-                                            "Capture with Camera"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    enabled = !isProcessing,
-                                    onClick = { if (!isProcessing) pickGalleryLauncher.launch("image/*") },
-                                    shape = RoundedCornerShape(14.dp),
-                                    contentPadding = PaddingValues(vertical = 14.dp, horizontal = 20.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.size(10.dp))
-                                    Text("Choose Photo from Gallery")
-                                }
-
-                                if (scanMode == ScanMode.DOCUMENT && docPagePaths.isNotEmpty()) {
-                                    TextButton(
-                                        enabled = !isProcessing,
-                                        onClick = { stageName = ScannerStage.REVIEW.name },
-                                    ) {
-                                        Text("Back to Review (${docPagePaths.size} page(s))")
-                                    }
-                                } else if (scanMode == ScanMode.ID_CARD_TWO_SIDES && composedIdPath != null) {
-                                    TextButton(
-                                        enabled = !isProcessing,
-                                        onClick = { stageName = ScannerStage.REVIEW.name },
-                                    ) {
-                                        Text("Back to Review (Front & Back Ready)")
-                                    }
-                                }
-                            }
-                        }
-
-                        ScannerStage.CROP -> {
-                            val rawBmp = pendingRawBitmap
-                            if (rawBmp != null) {
-                                val cropImageBitmap = remember(rawBmp) { rawBmp.asImageBitmap() }
-                                val liveColorFilter = remember(selectedFilter) {
-                                    DocumentEdgeScanner.previewColorMatrixValues(selectedFilter)
-                                        ?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
-                                }
-                                var activeCorner by remember { mutableIntStateOf(-1) }
-                                var loupeOnRight by remember { mutableStateOf(true) }
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .fillMaxWidth()
+                                        .height(300.dp)
+                                        .padding(6.dp),
                                 ) {
-                                    Text(
-                                        text = "Drag any corner handle to fine-tune with the zoom bubble • ${selectedFilter.label}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-
-                                    BoxWithConstraints(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFF0F172A)),
-                                    ) {
-                                        val density = LocalDensity.current
-                                        val bmpRatio = (rawBmp.width.toFloat() / rawBmp.height.toFloat().coerceAtLeast(1f))
-                                            .coerceIn(0.35f, 2.8f)
-                                        val boxRatio = (maxWidth.value / maxHeight.value.coerceAtLeast(1f))
-                                        val fittedWidth = if (bmpRatio > boxRatio) maxWidth else maxHeight * bmpRatio
-                                        val fittedHeight = if (bmpRatio > boxRatio) maxWidth / bmpRatio else maxHeight
-                                        val fittedWidthPx = with(density) { fittedWidth.toPx() }
-                                        val fittedHeightPx = with(density) { fittedHeight.toPx() }
-
-                                        InteractiveQuadCropCanvas(
-                                            imageBitmap = cropImageBitmap,
-                                            previewColorFilter = liveColorFilter,
-                                            quad = detectedQuad,
-                                            activeCorner = activeCorner,
-                                            onActiveCornerChange = { idx, startXNormalized ->
-                                                if (idx >= 0) {
-                                                    if (activeCorner < 0) {
-                                                        loupeOnRight = startXNormalized < 0.5f
-                                                    }
-                                                }
-                                                activeCorner = idx
-                                            },
-                                            onQuadChange = { detectedQuad = it },
-                                            modifier = Modifier
-                                                .width(fittedWidth)
-                                                .height(fittedHeight),
-                                        )
-
-                                        if (activeCorner in 0..3) {
-                                            CornerMagnifierLoupe(
-                                                imageBitmap = cropImageBitmap,
-                                                quad = detectedQuad,
-                                                activeCorner = activeCorner,
-                                                fittedWidthPx = fittedWidthPx,
-                                                fittedHeightPx = fittedHeightPx,
-                                                modifier = Modifier
-                                                    .align(if (loupeOnRight) Alignment.TopEnd else Alignment.TopStart)
-                                                    .padding(12.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        ScannerStage.REVIEW -> {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(16.dp),
-                            ) {
-                                val bmp = previewBitmap
-                                if (bmp != null) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        shadowElevation = 3.dp,
-                                        color = Color.White,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
-                                    ) {
+                                    if (bmp != null) {
                                         Image(
                                             bitmap = bmp.asImageBitmap(),
                                             contentDescription = "Scanned preview",
                                             contentScale = ContentScale.Fit,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(320.dp)
-                                                .padding(6.dp),
+                                            modifier = Modifier.fillMaxSize(),
                                         )
+                                    } else {
+                                        CircularProgressIndicator(modifier = Modifier.size(32.dp))
                                     }
                                 }
+                            }
 
-                                if (scanMode == ScanMode.DOCUMENT && docPagePaths.isNotEmpty()) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        modifier = Modifier.fillMaxWidth(),
+                            // Non-destructive filter switcher + Rotate 90° directly on Scan Ready!
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                            ) {
+                                for (filter in ScanEnhanceFilter.entries) {
+                                    FilterChip(
+                                        enabled = !isProcessing,
+                                        selected = activeReviewFilter == filter,
+                                        onClick = {
+                                            if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
+                                                idFilterName = filter.name
+                                            } else if (safeReviewIdx in docBasePagePaths.indices) {
+                                                val updated = docPageFilters.toMutableList()
+                                                while (updated.size < docBasePagePaths.size) updated.add(selectedFilterName)
+                                                updated[safeReviewIdx] = filter.name
+                                                docPageFilters = updated
+                                            }
+                                            selectedFilterName = filter.name
+                                        },
+                                        label = { Text(filter.label) },
+                                    )
+                                }
+                                if (scanMode == ScanMode.DOCUMENT) {
+                                    FilledTonalButton(
+                                        enabled = !isProcessing,
+                                        onClick = { rotateCurrentReviewPage() },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     ) {
-                                        if (docPagePaths.size > 1) {
-                                            TextButton(
-                                                enabled = !isProcessing && safeReviewIdx > 0,
-                                                onClick = { reviewPageIndex = (safeReviewIdx - 1).coerceAtLeast(0) },
-                                            ) { Text("Prev") }
-                                        }
-                                        Text(
-                                            text = "Page ${safeReviewIdx + 1} of ${docPagePaths.size}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                        Row {
-                                            if (docPagePaths.size > 1) {
-                                                TextButton(
-                                                    enabled = !isProcessing && safeReviewIdx < docPagePaths.lastIndex,
-                                                    onClick = { reviewPageIndex = (safeReviewIdx + 1).coerceAtMost(docPagePaths.lastIndex) },
-                                                ) { Text("Next") }
-                                            }
-                                            TextButton(
-                                                enabled = !isProcessing,
-                                                onClick = {
-                                                    val removedPath = docPagePaths[safeReviewIdx]
-                                                    val nextList = docPagePaths.toMutableList().apply { removeAt(safeReviewIdx) }
-                                                    docPagePaths = nextList
-                                                    scope.launch(Dispatchers.IO) { runCatching { File(removedPath).delete() } }
-                                                    if (nextList.isEmpty()) {
-                                                        reviewPageIndex = 0
-                                                        stageName = ScannerStage.CAPTURE.name
-                                                    } else {
-                                                        reviewPageIndex = safeReviewIdx.coerceAtMost(nextList.lastIndex)
-                                                    }
-                                                },
-                                            ) {
-                                                Text(
-                                                    text = if (docPagePaths.size == 1) "Retake" else "Remove",
-                                                    color = MaterialTheme.colorScheme.error,
-                                                )
-                                            }
-                                        }
+                                        Icon(AppIcons.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text(" 90°", style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
+                            }
 
+                            // Multi-page switcher + Reorder (Move Left/Right) + Remove
+                            if (scanMode == ScanMode.DOCUMENT && docBasePagePaths.isNotEmpty()) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(
-                                        text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
-                                            "Front & Back combined on 1 A4 sheet"
-                                        } else {
-                                            "${docPagePaths.size} scanned page(s) ready"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(end = 8.dp),
-                                    )
-                                    if (scanMode == ScanMode.DOCUMENT) {
-                                        FilledTonalButton(
-                                            enabled = !isProcessing,
-                                            onClick = { stageName = ScannerStage.CAPTURE.name },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        ) {
-                                            Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Text(" Add Page", style = MaterialTheme.typography.labelMedium)
+                                    if (docBasePagePaths.size > 1) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            TextButton(
+                                                enabled = !isProcessing && safeReviewIdx > 0,
+                                                onClick = { reviewPageIndex = (safeReviewIdx - 1).coerceAtLeast(0) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                            ) { Text("Prev") }
+                                            TextButton(
+                                                enabled = !isProcessing && safeReviewIdx < docBasePagePaths.lastIndex,
+                                                onClick = { reviewPageIndex = (safeReviewIdx + 1).coerceAtMost(docBasePagePaths.lastIndex) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                            ) { Text("Next") }
                                         }
-                                    } else {
+                                    }
+                                    Text(
+                                        text = "Page ${safeReviewIdx + 1} / ${docBasePagePaths.size}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (docBasePagePaths.size > 1) {
+                                            TextButton(
+                                                enabled = !isProcessing && safeReviewIdx > 0,
+                                                onClick = { moveCurrentReviewPage(-1) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                            ) { Text("← Move") }
+                                            TextButton(
+                                                enabled = !isProcessing && safeReviewIdx < docBasePagePaths.lastIndex,
+                                                onClick = { moveCurrentReviewPage(1) },
+                                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                            ) { Text("Move →") }
+                                        }
                                         TextButton(
                                             enabled = !isProcessing,
                                             onClick = {
-                                                capturingIdSide = 0
-                                                stageName = ScannerStage.CAPTURE.name
+                                                val removedPath = docBasePagePaths[safeReviewIdx]
+                                                val nextPaths = docBasePagePaths.toMutableList().apply { removeAt(safeReviewIdx) }
+                                                val nextFilters = docPageFilters.toMutableList().apply {
+                                                    if (safeReviewIdx in indices) removeAt(safeReviewIdx)
+                                                }
+                                                docBasePagePaths = nextPaths
+                                                docPageFilters = nextFilters
+                                                scope.launch(Dispatchers.IO) { runCatching { File(removedPath).delete() } }
+                                                if (nextPaths.isEmpty()) {
+                                                    reviewPageIndex = 0
+                                                    stageName = ScannerStage.CAPTURE.name
+                                                } else {
+                                                    reviewPageIndex = safeReviewIdx.coerceAtMost(nextPaths.lastIndex)
+                                                }
                                             },
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
                                         ) {
-                                            Text("Rescan Side")
+                                            Text(
+                                                text = if (docBasePagePaths.size == 1) "Retake" else "Remove",
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
                                         }
                                     }
                                 }
+                            }
 
-                                HorizontalDivider()
-
-                                // Attach directly to the open PDF / Word / PPTX / Excel document if launched from Viewer
-                                if (attachTargetLabel != null && onAttachToDocument != null) {
-                                    Button(
-                                        enabled = !isProcessing,
-                                        onClick = { buildAndEmitOutput(needPng = false, consumer = onAttachToDocument) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(vertical = 14.dp),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Icon(AppIcons.AttachFile, contentDescription = null, modifier = Modifier.size(20.dp))
-                                        Spacer(modifier = Modifier.size(8.dp))
-                                        Text(
-                                            text = attachTargetLabel,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Button(
-                                        enabled = !isProcessing,
-                                        onClick = { buildAndEmitOutput(needPng = false, consumer = onSaveAsPdf) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.size(6.dp))
-                                        Text("Save PDF")
-                                    }
-                                    OutlinedButton(
-                                        enabled = !isProcessing,
-                                        onClick = { buildAndEmitOutput(needPng = true, consumer = onSaveAsImage) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.size(6.dp))
-                                        Text("Save Image")
-                                    }
-                                }
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = if (scanMode == ScanMode.ID_CARD_TWO_SIDES) {
+                                        "Front & Back combined on 1 A4 sheet"
+                                    } else {
+                                        "${docBasePagePaths.size} scanned page(s) ready"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                )
+                                if (scanMode == ScanMode.DOCUMENT) {
                                     FilledTonalButton(
                                         enabled = !isProcessing,
-                                        onClick = { buildAndEmitOutput(needPng = false, consumer = onShareAsPdf) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f),
+                                        onClick = { stageName = ScannerStage.CAPTURE.name },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     ) {
-                                        Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.size(6.dp))
-                                        Text("Share PDF")
+                                        Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text(" Add Page", style = MaterialTheme.typography.labelMedium)
                                     }
-                                    FilledTonalButton(
+                                } else {
+                                    TextButton(
                                         enabled = !isProcessing,
-                                        onClick = { buildAndEmitOutput(needPng = true, consumer = onShareAsImage) },
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            capturingIdSide = 0
+                                            stageName = ScannerStage.CAPTURE.name
+                                        },
                                     ) {
-                                        Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.size(6.dp))
-                                        Text("Share Image")
+                                        Text("Rescan Side")
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-            }
 
-            // Full-dialog blocking overlay covers topBar & bottomBar and consumes all pointer events
-            if (isProcessing) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    awaitPointerEvent().changes.forEach { it.consume() }
+                            HorizontalDivider()
+
+                            // Attach directly to open document if launched from Viewer
+                            if (attachTargetLabel != null && onAttachToDocument != null) {
+                                Button(
+                                    enabled = !isProcessing,
+                                    onClick = { buildAndEmitOutput(needPng = false, consumer = onAttachToDocument) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(vertical = 13.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(AppIcons.AttachFile, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text(
+                                        text = attachTargetLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
                                 }
                             }
-                        },
-                ) {
-                    Surface(shape = RoundedCornerShape(14.dp), tonalElevation = 4.dp) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(24.dp),
-                        ) {
-                            CircularProgressIndicator()
-                            Text("Processing scan...", style = MaterialTheme.typography.bodyMedium)
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Button(
+                                    enabled = !isProcessing,
+                                    onClick = { buildAndEmitOutput(needPng = false, consumer = onSaveAsPdf) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("Save PDF")
+                                }
+                                OutlinedButton(
+                                    enabled = !isProcessing,
+                                    onClick = { buildAndEmitOutput(needPng = true, consumer = onSaveAsImage) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(AppIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("Save Image")
+                                }
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                FilledTonalButton(
+                                    enabled = !isProcessing,
+                                    onClick = { buildAndEmitOutput(needPng = false, consumer = onShareAsPdf) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("Share PDF")
+                                }
+                                FilledTonalButton(
+                                    enabled = !isProcessing,
+                                    onClick = { buildAndEmitOutput(needPng = true, consumer = onShareAsImage) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(AppIcons.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text("Share Image")
+                                }
+                            }
+
+                            OutlinedButton(
+                                enabled = !isProcessing,
+                                onClick = {
+                                    buildAndEmitOutput(
+                                        needPng = false,
+                                        clearSessionAfter = false,
+                                    ) { result ->
+                                        PrintHelper.printScanPages(context, scope, result.pageJpegBytes, result.title)
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(AppIcons.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text("Print Scan (A4 / Save as PDF)")
+                            }
                         }
                     }
                 }
             }
         }
+
+        // Full-overlay processing indicator
+        if (isProcessing) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    },
+            ) {
+                Surface(shape = RoundedCornerShape(14.dp), tonalElevation = 4.dp) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(24.dp),
+                    ) {
+                        CircularProgressIndicator()
+                        Text(processingLabel, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }
 
     if (showDiscardConfirm) {
         AlertDialog(
@@ -1107,42 +1446,52 @@ fun DocumentScannerDialog(
     }
 }
 
+private fun midpoint(a: NormalizedPoint, b: NormalizedPoint): NormalizedPoint =
+    NormalizedPoint((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f)
+
+private fun handlePoints(q: DocumentQuad): List<NormalizedPoint> = listOf(
+    q.topLeft,                               // 0: TL corner
+    q.topRight,                              // 1: TR corner
+    q.bottomRight,                           // 2: BR corner
+    q.bottomLeft,                            // 3: BL corner
+    midpoint(q.topLeft, q.topRight),         // 4: TOP edge midpoint
+    midpoint(q.topRight, q.bottomRight),     // 5: RIGHT edge midpoint
+    midpoint(q.bottomRight, q.bottomLeft),   // 6: BOTTOM edge midpoint
+    midpoint(q.bottomLeft, q.topLeft),       // 7: LEFT edge midpoint
+)
+
 @Composable
 private fun InteractiveQuadCropCanvas(
     imageBitmap: ImageBitmap,
     previewColorFilter: ColorFilter?,
     quad: DocumentQuad,
-    activeCorner: Int,
-    onActiveCornerChange: (index: Int, startXNormalized: Float) -> Unit,
+    activeHandle: Int,
+    onActiveHandleChange: (index: Int, startXNormalized: Float) -> Unit,
     onQuadChange: (DocumentQuad) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val hitRadiusPx = with(density) { 56.dp.toPx() }
+    val hitRadiusPx = with(density) { 52.dp.toPx() }
     var boxSize by remember { mutableStateOf(IntSize(1, 1)) }
     val latestQuad by rememberUpdatedState(quad)
-    val latestOnActiveCornerChange by rememberUpdatedState(onActiveCornerChange)
+    val latestOnActiveHandleChange by rememberUpdatedState(onActiveHandleChange)
     val latestOnQuadChange by rememberUpdatedState(onQuadChange)
 
     Box(
         modifier = modifier
             .onSizeChanged { boxSize = it }
-            // Keyed on Unit with direct awaitEachGesture + local draggedCorner state so:
-            // 1) loupe & amber handle activate immediately on finger-down (zero slop wait),
-            // 2) dragging tracks finger 1:1 with zero recomposition lag,
-            // 3) sliding near boundaries projects along the convex axis instead of freezing.
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val w = boxSize.width.coerceAtLeast(1).toFloat()
                     val h = boxSize.height.coerceAtLeast(1).toFloat()
                     val q0 = latestQuad
-                    val normCorners = listOf(q0.topLeft, q0.topRight, q0.bottomRight, q0.bottomLeft)
-                    val corners = normCorners.map { Offset(it.x * w, it.y * h) }
+                    val normHandles = handlePoints(q0)
+                    val pxHandles = normHandles.map { Offset(it.x * w, it.y * h) }
 
                     var nearest = -1
                     var minDist = hitRadiusPx
-                    corners.forEachIndexed { idx, pt ->
+                    pxHandles.forEachIndexed { idx, pt ->
                         val d = hypot(pt.x - down.position.x, pt.y - down.position.y)
                         if (d < minDist) {
                             minDist = d
@@ -1152,9 +1501,9 @@ private fun InteractiveQuadCropCanvas(
                     if (nearest < 0) return@awaitEachGesture
 
                     val pointerId = down.id
-                    val grabOffset = down.position - corners[nearest]
+                    val grabOffset = down.position - pxHandles[nearest]
                     down.consume()
-                    latestOnActiveCornerChange(nearest, normCorners[nearest].x)
+                    latestOnActiveHandleChange(nearest, normHandles[nearest].x)
 
                     try {
                         while (true) {
@@ -1171,46 +1520,90 @@ private fun InteractiveQuadCropCanvas(
                                 val ty = (targetPx.y / h).coerceIn(0.005f, 0.995f)
                                 val cur = latestQuad
 
-                                fun withCorner(nx: Float, ny: Float): DocumentQuad = when (nearest) {
-                                    0 -> cur.copy(
-                                        topLeft = NormalizedPoint(
-                                            nx.coerceIn(0.005f, cur.topRight.x - 0.08f),
-                                            ny.coerceIn(0.005f, cur.bottomLeft.y - 0.08f),
+                                val next: DocumentQuad = if (nearest in 0..3) {
+                                    fun withCorner(nx: Float, ny: Float): DocumentQuad = when (nearest) {
+                                        0 -> cur.copy(
+                                            topLeft = NormalizedPoint(
+                                                nx.coerceIn(0.005f, cur.topRight.x - 0.08f),
+                                                ny.coerceIn(0.005f, cur.bottomLeft.y - 0.08f),
+                                            )
                                         )
-                                    )
-                                    1 -> cur.copy(
-                                        topRight = NormalizedPoint(
-                                            nx.coerceIn(cur.topLeft.x + 0.08f, 0.995f),
-                                            ny.coerceIn(0.005f, cur.bottomRight.y - 0.08f),
+                                        1 -> cur.copy(
+                                            topRight = NormalizedPoint(
+                                                nx.coerceIn(cur.topLeft.x + 0.08f, 0.995f),
+                                                ny.coerceIn(0.005f, cur.bottomRight.y - 0.08f),
+                                            )
                                         )
-                                    )
-                                    2 -> cur.copy(
-                                        bottomRight = NormalizedPoint(
-                                            nx.coerceIn(cur.bottomLeft.x + 0.08f, 0.995f),
-                                            ny.coerceIn(cur.topRight.y + 0.08f, 0.995f),
+                                        2 -> cur.copy(
+                                            bottomRight = NormalizedPoint(
+                                                nx.coerceIn(cur.bottomLeft.x + 0.08f, 0.995f),
+                                                ny.coerceIn(cur.topRight.y + 0.08f, 0.995f),
+                                            )
                                         )
-                                    )
-                                    else -> cur.copy(
-                                        bottomLeft = NormalizedPoint(
-                                            nx.coerceIn(0.005f, cur.bottomRight.x - 0.08f),
-                                            ny.coerceIn(cur.topLeft.y + 0.08f, 0.995f),
+                                        else -> cur.copy(
+                                            bottomLeft = NormalizedPoint(
+                                                nx.coerceIn(0.005f, cur.bottomRight.x - 0.08f),
+                                                ny.coerceIn(cur.topLeft.y + 0.08f, 0.995f),
+                                            )
                                         )
-                                    )
-                                }
-
-                                val curPt = when (nearest) {
-                                    0 -> cur.topLeft
-                                    1 -> cur.topRight
-                                    2 -> cur.bottomRight
-                                    else -> cur.bottomLeft
-                                }
-
-                                val fullTry = withCorner(tx, ty)
-                                val next = when {
-                                    fullTry.isStrictlyConvex() -> fullTry
-                                    withCorner(tx, curPt.y).isStrictlyConvex() -> withCorner(tx, curPt.y)
-                                    withCorner(curPt.x, ty).isStrictlyConvex() -> withCorner(curPt.x, ty)
-                                    else -> cur
+                                    }
+                                    val curPt = when (nearest) {
+                                        0 -> cur.topLeft
+                                        1 -> cur.topRight
+                                        2 -> cur.bottomRight
+                                        else -> cur.bottomLeft
+                                    }
+                                    val fullTry = withCorner(tx, ty)
+                                    when {
+                                        fullTry.isStrictlyConvex() -> fullTry
+                                        withCorner(tx, curPt.y).isStrictlyConvex() -> withCorner(tx, curPt.y)
+                                        withCorner(curPt.x, ty).isStrictlyConvex() -> withCorner(curPt.x, ty)
+                                        else -> cur
+                                    }
+                                } else {
+                                    // Edge-midpoint handles slide both endpoints together perpendicular to the edge
+                                    val curMid = normHandles[nearest]
+                                    val dy = ty - curMid.y
+                                    val dx = tx - curMid.x
+                                    val candidate = when (nearest) {
+                                        4 -> { // TOP edge
+                                            val maxDy = minOf(cur.bottomLeft.y - cur.topLeft.y, cur.bottomRight.y - cur.topRight.y) - 0.08f
+                                            val minDy = maxOf(0.005f - cur.topLeft.y, 0.005f - cur.topRight.y)
+                                            val clampedDy = dy.coerceIn(minDy, maxDy.coerceAtLeast(minDy))
+                                            cur.copy(
+                                                topLeft = NormalizedPoint(cur.topLeft.x, (cur.topLeft.y + clampedDy).coerceIn(0.005f, 0.995f)),
+                                                topRight = NormalizedPoint(cur.topRight.x, (cur.topRight.y + clampedDy).coerceIn(0.005f, 0.995f)),
+                                            )
+                                        }
+                                        5 -> { // RIGHT edge
+                                            val minDx = maxOf(cur.topLeft.x - cur.topRight.x, cur.bottomLeft.x - cur.bottomRight.x) + 0.08f
+                                            val maxDx = minOf(0.995f - cur.topRight.x, 0.995f - cur.bottomRight.x)
+                                            val clampedDx = dx.coerceIn(minDx.coerceAtMost(maxDx), maxDx)
+                                            cur.copy(
+                                                topRight = NormalizedPoint((cur.topRight.x + clampedDx).coerceIn(0.005f, 0.995f), cur.topRight.y),
+                                                bottomRight = NormalizedPoint((cur.bottomRight.x + clampedDx).coerceIn(0.005f, 0.995f), cur.bottomRight.y),
+                                            )
+                                        }
+                                        6 -> { // BOTTOM edge
+                                            val minDy = maxOf(cur.topLeft.y - cur.bottomLeft.y, cur.topRight.y - cur.bottomRight.y) + 0.08f
+                                            val maxDy = minOf(0.995f - cur.bottomLeft.y, 0.995f - cur.bottomRight.y)
+                                            val clampedDy = dy.coerceIn(minDy.coerceAtMost(maxDy), maxDy)
+                                            cur.copy(
+                                                bottomLeft = NormalizedPoint(cur.bottomLeft.x, (cur.bottomLeft.y + clampedDy).coerceIn(0.005f, 0.995f)),
+                                                bottomRight = NormalizedPoint(cur.bottomRight.x, (cur.bottomRight.y + clampedDy).coerceIn(0.005f, 0.995f)),
+                                            )
+                                        }
+                                        else -> { // LEFT edge (7)
+                                            val maxDx = minOf(cur.topRight.x - cur.topLeft.x, cur.bottomRight.x - cur.bottomLeft.x) - 0.08f
+                                            val minDx = maxOf(0.005f - cur.topLeft.x, 0.005f - cur.bottomLeft.x)
+                                            val clampedDx = dx.coerceIn(minDx, maxDx.coerceAtLeast(minDx))
+                                            cur.copy(
+                                                topLeft = NormalizedPoint((cur.topLeft.x + clampedDx).coerceIn(0.005f, 0.995f), cur.topLeft.y),
+                                                bottomLeft = NormalizedPoint((cur.bottomLeft.x + clampedDx).coerceIn(0.005f, 0.995f), cur.bottomLeft.y),
+                                            )
+                                        }
+                                    }
+                                    if (candidate.isStrictlyConvex()) candidate else cur
                                 }
                                 if (next != cur) {
                                     latestOnQuadChange(next)
@@ -1218,7 +1611,7 @@ private fun InteractiveQuadCropCanvas(
                             }
                         }
                     } finally {
-                        latestOnActiveCornerChange(-1, 0.5f)
+                        latestOnActiveHandleChange(-1, 0.5f)
                     }
                 }
             },
@@ -1248,6 +1641,29 @@ private fun InteractiveQuadCropCanvas(
             drawPath(path = quadPath, color = Color(0xFF38BDF8).copy(alpha = 0.14f))
             drawPath(path = quadPath, color = Color(0xFF0EA5E9), style = Stroke(width = 2.2.dp.toPx()))
 
+            // Edge midpoint pill bars (indices 4=TOP, 5=RIGHT, 6=BOTTOM, 7=LEFT)
+            val barHalfLen = 14.dp.toPx()
+            val edgePairs = listOf(tl to tr, tr to br, br to bl, bl to tl)
+            edgePairs.forEachIndexed { eIdx, (a, b) ->
+                val handleIdx = 4 + eIdx
+                val selected = handleIdx == activeHandle
+                val mid = Offset((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f)
+                val edgeLen = hypot(b.x - a.x, b.y - a.y).coerceAtLeast(1f)
+                val ux = (b.x - a.x) / edgeLen
+                val uy = (b.y - a.y) / edgeLen
+                val p1 = Offset(mid.x - ux * barHalfLen, mid.y - uy * barHalfLen)
+                val p2 = Offset(mid.x + ux * barHalfLen, mid.y + uy * barHalfLen)
+                drawLine(Color.White, p1, p2, strokeWidth = (if (selected) 9.dp else 7.dp).toPx(), cap = StrokeCap.Round)
+                drawLine(
+                    if (selected) Color(0xFFF59E0B) else Color(0xFF0284C7),
+                    p1,
+                    p2,
+                    strokeWidth = (if (selected) 5.5.dp else 4.dp).toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // Corner circles (indices 0=TL, 1=TR, 2=BR, 3=BL)
             val outerSelectedR = 13.dp.toPx()
             val outerIdleR = 9.5.dp.toPx()
             val innerSelectedR = 9.5.dp.toPx()
@@ -1256,7 +1672,7 @@ private fun InteractiveQuadCropCanvas(
             val crossStroke = 1.6.dp.toPx()
 
             for ((idx, pt) in listOf(tl, tr, br, bl).withIndex()) {
-                val isSelected = idx == activeCorner
+                val isSelected = idx == activeHandle
                 drawCircle(
                     color = Color.White,
                     radius = if (isSelected) outerSelectedR else outerIdleR,
@@ -1280,18 +1696,24 @@ private fun InteractiveQuadCropCanvas(
 private fun CornerMagnifierLoupe(
     imageBitmap: ImageBitmap,
     quad: DocumentQuad,
-    activeCorner: Int,
+    activeHandle: Int,
     fittedWidthPx: Float,
     fittedHeightPx: Float,
     modifier: Modifier = Modifier,
 ) {
     val zoomFactor = 2.8f
-    val cornerLabels = listOf("TL", "TR", "BR", "BL")
-    val points = listOf(quad.topLeft, quad.topRight, quad.bottomRight, quad.bottomLeft)
-    val pt = points[activeCorner]
-    val prevPt = points[(activeCorner + 3) % 4]
-    val nextPt = points[(activeCorner + 1) % 4]
-    val label = cornerLabels[activeCorner]
+    val labels = listOf("TL", "TR", "BR", "BL", "TOP", "RIGHT", "BOT", "LEFT")
+    val handles = handlePoints(quad)
+    val corners = listOf(quad.topLeft, quad.topRight, quad.bottomRight, quad.bottomLeft)
+    val pt = handles[activeHandle]
+    val label = labels[activeHandle]
+
+    val neighborLines: List<NormalizedPoint> = if (activeHandle in 0..3) {
+        listOf(corners[(activeHandle + 3) % 4], corners[(activeHandle + 1) % 4])
+    } else {
+        val eIdx = activeHandle - 4
+        listOf(corners[eIdx], corners[(eIdx + 1) % 4])
+    }
 
     Box(
         modifier = modifier
@@ -1313,7 +1735,6 @@ private fun CornerMagnifierLoupe(
             val screenW = fittedWidthPx.coerceAtLeast(1f)
             val screenH = fittedHeightPx.coerceAtLeast(1f)
 
-            // Match aspect-fitted display scale so magnification is strictly unstretched in both axes
             val bmpPxPerScreenPxX = bmpW / screenW
             val bmpPxPerScreenPxY = bmpH / screenH
             val halfSrcSpanX = (r / zoomFactor) * bmpPxPerScreenPxX
@@ -1360,18 +1781,16 @@ private fun CornerMagnifierLoupe(
                     )
                 }
 
-                // Draw magnified crop edges radiating from the exact corner under the crosshair
                 fun toLoupe(np: NormalizedPoint): Offset = Offset(
                     x = center.x + (np.x * bmpW - cx) * scaleToLoupeX,
                     y = center.y + (np.y * bmpH - cy) * scaleToLoupeY,
                 )
                 val edgeStroke = 2.2.dp.toPx()
-                drawLine(Color(0xFF0F172A).copy(alpha = 0.55f), center, toLoupe(prevPt), strokeWidth = edgeStroke + 2.dp.toPx())
-                drawLine(Color(0xFF0F172A).copy(alpha = 0.55f), center, toLoupe(nextPt), strokeWidth = edgeStroke + 2.dp.toPx())
-                drawLine(Color(0xFF38BDF8), center, toLoupe(prevPt), strokeWidth = edgeStroke)
-                drawLine(Color(0xFF38BDF8), center, toLoupe(nextPt), strokeWidth = edgeStroke)
+                for (nPt in neighborLines) {
+                    drawLine(Color(0xFF0F172A).copy(alpha = 0.55f), center, toLoupe(nPt), strokeWidth = edgeStroke + 2.dp.toPx())
+                    drawLine(Color(0xFF38BDF8), center, toLoupe(nPt), strokeWidth = edgeStroke)
+                }
 
-                // Precision crosshair with dark outline so it stays sharp on white paper and dark covers
                 val arm = 12.dp.toPx()
                 val gap = 4.dp.toPx()
                 val outlineStroke = 3.2.dp.toPx()
@@ -1392,7 +1811,6 @@ private fun CornerMagnifierLoupe(
             }
         }
 
-        // Corner badge anchored cleanly at the bottom edge of the loupe
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = Color(0xFF0F172A).copy(alpha = 0.85f),

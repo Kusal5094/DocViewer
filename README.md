@@ -14,12 +14,12 @@
 
 Every feature in DocViewer is **completely free** — no ads, no paywalls, no subscriptions, and no tracking:
 
-- **Direct APK Download**: [**Download DocViewer v2.0.1 (`DocViewer-v2.0.1.apk`, ~1.7 MB)**](releases/DocViewer-v2.0.1.apk?raw=true)
+- **Direct APK Download**: [**Download DocViewer v2.1.0 (`DocViewer-v2.1.0.apk`, ~1.7 MB)**](releases/DocViewer-v2.1.0.apk?raw=true)
 - **Website & Privacy Policy**: [DocViewer Homepage](https://kusal5094.github.io/DocViewer/) • [Privacy Policy](https://kusal5094.github.io/DocViewer/privacy-policy.html) • [Security Policy](SECURITY.md)
 - **Releases Page**: Check the [GitHub Releases](../../releases) tab for tagged builds.
 
 ### Installation Steps
-1. Tap the download link above on your Android phone to download `DocViewer-v2.0.1.apk`.
+1. Tap the download link above on your Android phone to download `DocViewer-v2.1.0.apk`.
 2. Open the downloaded file from your Notifications or Files app.
 3. If prompted, allow **Install unknown apps** for your browser or file manager, then tap **Install**.
 
@@ -46,7 +46,8 @@ DocViewer is 100% free and open source. If it saves you time for school, work, o
 
 ### Smart Scanner, Editor, Signing & Conversion
 - **Smart Document & 2-Side ID Card / Driving License Scanner**:
-  - Automatic edge detection, smooth **corner handle dragging with a 2.8× magnifying loupe bubble**, hardware-accelerated **perspective crop**, and **Original / Magic Color / B&W Scan** filters.
+  - Automatic edge detection with outer-perimeter bias, **8 drag handles** (4 corners + 4 edge-midpoint bars) with a **2.8× magnifying loupe bubble**, **Rotate 90°**, live **Original / Magic Color / B&W Scan** preview (adaptive shadow-removal & integral-image B&W), and **non-destructive filter switching** on **Scan Ready**.
+  - **Batch Multi-Photo Import** from Gallery (up to 12 photos), **Page Reordering** (`← Move` / `Move →`), and **1-Tap Print (`PrintManager`)**.
   - Dedicated **2-Side ID Card / Driving License** mode captures **Front + Back** and composes them cleanly onto one print-ready A4 copy (ISO ID-1 ratio).
   - **Save as PDF / PNG**, **1-Tap Share**, or **Attach directly** to your currently open **PDF, Word (`.docx`), PowerPoint (`.pptx`), or Excel (`.xlsx`/`.xls`)** document.
 - **Create New Documents**: Create brand-new **Word (`.docx`)**, **Excel (`.xlsx`)**, or **PowerPoint (`.pptx`)** files right from the Home screen.
@@ -82,7 +83,7 @@ DocViewer/
 │   ├── index.html                     # DocViewer landing page (GitHub Pages)
 │   └── privacy-policy.html            # Privacy Policy (GitHub Pages)
 ├── releases/
-│   └── DocViewer-v2.0.1.apk           # Ready-to-install signed Android APK
+│   └── DocViewer-v2.1.0.apk           # Ready-to-install signed Android APK
 ├── donation.properties.example        # Optional local donation config template
 ├── PLAY_STORE_RELEASE.md              # Signed .aab & Play Console launch guide
 ├── SECURITY.md                        # Security & privacy policy
@@ -159,8 +160,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 After building and committing your signed APK at `releases/DocViewer-vX.Y.Z.apk`, push the matching tag to run tests and publish the official GitHub Release:
 
 ```bash
-git tag v2.0.1
-git push origin v2.0.1
+git tag v2.1.0
+git push origin v2.1.0
 ```
 
 ## License

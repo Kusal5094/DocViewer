@@ -108,6 +108,7 @@ fun ProToolsBottomSheet(
     onSelectExport: (ExportAction) -> Unit,
     onShareExport: (ExportAction) -> Unit,
     onOpenScannerToAttach: () -> Unit,
+    onPrintDocument: () -> Unit,
     onOpenEditor: () -> Unit,
     onAddNewRowOrSlide: () -> Unit,
     onDismiss: () -> Unit,
@@ -240,6 +241,38 @@ fun ProToolsBottomSheet(
                         )
                         Text(
                             text = "Auto-crop paper or 2-side NIC/License & attach here",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            OutlinedCard(
+                onClick = onPrintDocument,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Print,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Print Document",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Send directly to any printer or Save as PDF",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

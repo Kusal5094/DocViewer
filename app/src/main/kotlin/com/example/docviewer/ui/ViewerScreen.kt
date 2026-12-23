@@ -59,6 +59,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -136,6 +137,7 @@ fun ViewerScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val printScope = rememberCoroutineScope()
     val item: DocumentItem? = when (state) {
         is ViewerUiState.Loading -> state.item
         is ViewerUiState.Loaded -> state.item
@@ -809,6 +811,11 @@ fun ViewerScreen(
             onOpenScannerToAttach = {
                 showProToolsSheet = false
                 showScannerDialog = true
+            },
+            onPrintDocument = {
+                showProToolsSheet = false
+                val jobName = (loadedState.item.displayName).substringBeforeLast('.').ifBlank { "DocViewer_Document" }
+                PrintHelper.printDocumentContent(context, printScope, loadedState.content, jobName)
             },
             onOpenEditor = {
                 showProToolsSheet = false
