@@ -12,16 +12,12 @@ val keystoreProps = Properties().apply {
   }
 }
 
-val proPropsFile = rootProject.file("pro_release.properties")
-val proProps = Properties().apply {
-  if (proPropsFile.exists()) {
-    proPropsFile.inputStream().use { load(it) }
+val donationPropsFile = rootProject.file("donation.properties")
+val donationProps = Properties().apply {
+  if (donationPropsFile.exists()) {
+    donationPropsFile.inputStream().use { load(it) }
   }
 }
-
-val isPlayStoreBuild = (project.findProperty("playStore") as? String)?.toBoolean() == true
-val forcePublicStub = (project.findProperty("publicBuild") as? String)?.toBoolean() == true
-val hasPrivateProSource = !forcePublicStub && file("src/privatePro/kotlin").exists()
 
 fun buildConfigString(value: String): String {
   val escaped = value
@@ -39,60 +35,45 @@ android {
     applicationId = "com.kusal.docviewer"
     minSdk = 24
     targetSdk = 35
-    versionCode = 11
-    versionName = "1.4.5"
+    versionCode = 12
+    versionName = "2.0.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    val directEnabled = !isPlayStoreBuild
-    buildConfigField("boolean", "ENABLE_DIRECT_ACTIVATION", directEnabled.toString())
     buildConfigField(
       "String",
-      "PRO_ACTIVATION_PUBLIC_KEY",
-      buildConfigString(if (directEnabled) proProps.getProperty("activationPublicKey", "").trim() else ""),
+      "DONATION_GOAL",
+      buildConfigString(donationProps.getProperty("donationGoal", "\$25").trim().ifEmpty { "\$25" }),
     )
     buildConfigField(
       "String",
-      "PAYMENT_AMOUNT",
-      buildConfigString(
-        if (directEnabled) proProps.getProperty("paymentAmount", "LKR 500").trim().ifEmpty { "LKR 500" } else "",
-      ),
+      "DONATION_BANK_NAME",
+      buildConfigString(donationProps.getProperty("donationBankName", "").trim()),
     )
     buildConfigField(
       "String",
-      "PAYMENT_BANK_NAME",
-      buildConfigString(if (directEnabled) proProps.getProperty("paymentBankName", "").trim() else ""),
+      "DONATION_BRANCH",
+      buildConfigString(donationProps.getProperty("donationBranch", "").trim()),
     )
     buildConfigField(
       "String",
-      "PAYMENT_BRANCH",
-      buildConfigString(if (directEnabled) proProps.getProperty("paymentBranch", "").trim() else ""),
+      "DONATION_ACCOUNT_NAME",
+      buildConfigString(donationProps.getProperty("donationAccountName", "").trim()),
     )
     buildConfigField(
       "String",
-      "PAYMENT_ACCOUNT_NAME",
-      buildConfigString(if (directEnabled) proProps.getProperty("paymentAccountName", "").trim() else ""),
+      "DONATION_ACCOUNT_NUMBER",
+      buildConfigString(donationProps.getProperty("donationAccountNumber", "").trim()),
     )
     buildConfigField(
       "String",
-      "PAYMENT_ACCOUNT_NUMBER",
-      buildConfigString(if (directEnabled) proProps.getProperty("paymentAccountNumber", "").trim() else ""),
+      "DONATION_WHATSAPP",
+      buildConfigString(donationProps.getProperty("donationWhatsapp", "").trim()),
     )
     buildConfigField(
       "String",
-      "PAYMENT_WHATSAPP",
-      buildConfigString(if (directEnabled) proProps.getProperty("paymentWhatsapp", "").trim() else ""),
+      "DONATION_LINK",
+      buildConfigString(donationProps.getProperty("donationLink", "").trim()),
     )
-  }
-
-  sourceSets {
-    getByName("main") {
-      kotlin.directories.add(if (hasPrivateProSource) "src/privatePro/kotlin" else "src/publicStub/kotlin")
-    }
-    getByName("test") {
-      if (hasPrivateProSource && file("src/privateProTest/kotlin").exists()) {
-        kotlin.directories.add("src/privateProTest/kotlin")
-      }
-    }
   }
 
   signingConfigs {
@@ -150,19 +131,6 @@ gradle.taskGraph.whenReady {
       "Missing keystore.properties for release build! Refusing to sign a release build with the debug keystore."
     )
   }
-  val allowDirectBundle = (project.findProperty("allowDirectBundle") as? String)?.toBoolean() == true
-  if (buildingBundleRelease && !isPlayStoreBuild && !allowDirectBundle) {
-    throw GradleException(
-      "bundleRelease must be invoked with -PplayStore=true so off-Play bank transfer & ANDROID_ID code are stripped for Google Play review."
-    )
-  }
-  if (buildingAssembleRelease && hasPrivateProSource && !isPlayStoreBuild &&
-    proProps.getProperty("activationPublicKey").isNullOrBlank()
-  ) {
-    throw GradleException(
-      "Missing activationPublicKey in pro_release.properties for Direct Pro release APK."
-    )
-  }
 }
 
 dependencies {
@@ -179,9 +147,6 @@ dependencies {
   implementation(libs.jxl) {
     exclude(group = "log4j", module = "log4j")
   }
-
-  // Google Play Billing for Pro features
-  implementation(libs.play.billing)
 
   // Arch Components
   implementation(libs.androidx.lifecycle.runtime.compose)

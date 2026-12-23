@@ -91,7 +91,6 @@ fun XlsxViewer(
     fontScale: Float,
     readingTheme: ReadingTheme,
     isEditing: Boolean,
-    isPro: Boolean,
     jumpTarget: JumpTarget?,
     onScaleChange: (Float) -> Unit,
     onSpeakText: (String) -> Unit,
@@ -100,7 +99,6 @@ fun XlsxViewer(
     onSaveEdits: () -> Unit,
     onDoneEditing: () -> Unit,
     onEnterEditMode: () -> Unit = {},
-    onRequestPro: () -> Unit,
     onPositionChanged: (primaryIndex: Int, secondaryIndex: Int, label: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -638,13 +636,9 @@ fun XlsxViewer(
                             if (!inlineEditActive) {
                                 TextButton(
                                     onClick = {
-                                        if (isPro) {
-                                            onEnterEditMode()
-                                            inlineEditActive = true
-                                            inlineFormulaDraft = cellInfo.value
-                                        } else {
-                                            onRequestPro()
-                                        }
+                                        onEnterEditMode()
+                                        inlineEditActive = true
+                                        inlineFormulaDraft = cellInfo.value
                                     },
                                     colors = readingTextBtnColors,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),

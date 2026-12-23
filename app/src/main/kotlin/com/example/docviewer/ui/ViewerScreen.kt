@@ -72,7 +72,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.docviewer.billing.ProPlanUi
 import com.example.docviewer.converter.SignaturePayload
 import com.example.docviewer.data.ReadingSettings
 import com.example.docviewer.data.ReadingTheme
@@ -101,18 +100,8 @@ private val StarGoldColor = Color(0xFFF59E0B)
 fun ViewerScreen(
     state: ViewerUiState,
     readingSettings: ReadingSettings,
-    isPro: Boolean,
-    isStoreReady: Boolean,
-    deviceId: String,
-    proPlans: List<ProPlanUi>,
-    billingNotice: String?,
     exportStatus: String?,
-    onClearBillingNotice: () -> Unit,
     onClearExportStatus: () -> Unit,
-    onPurchasePlan: (Activity, ProPlanUi) -> Unit,
-    onRedeemActivationCode: (String) -> Boolean,
-    onRestorePurchases: () -> Unit,
-    onEnablePreviewUnlock: () -> Unit,
     onSetReadingTheme: (ReadingTheme) -> Unit,
     onSetDefaultTextScale: (Float) -> Unit,
     onSetRelaxedLineSpacing: (Boolean) -> Unit,
@@ -166,7 +155,6 @@ fun ViewerScreen(
     var showDisplaySheet by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var showProToolsSheet by remember { mutableStateOf(false) }
-    var showPaywallSheet by remember { mutableStateOf(false) }
     var showPdfSplitDialog by remember { mutableStateOf(false) }
     var showPdfSignDialog by remember { mutableStateOf(false) }
     var showScannerDialog by rememberSaveable(item?.uriString) { mutableStateOf(false) }
@@ -180,15 +168,8 @@ fun ViewerScreen(
     var activeSlideIndex by rememberSaveable(item?.uriString) { mutableIntStateOf(0) }
 
     LaunchedEffect(loadedState?.startInEditMode, item?.uriString) {
-        if (loadedState?.startInEditMode == true && isPro) {
+        if (loadedState?.startInEditMode == true) {
             isEditing = true
-        }
-    }
-
-    LaunchedEffect(isPro) {
-        if (!isPro) {
-            isEditing = false
-            showScannerDialog = false
         }
     }
 
@@ -199,12 +180,6 @@ fun ViewerScreen(
         }
     }
 
-    LaunchedEffect(billingNotice) {
-        if (!billingNotice.isNullOrBlank()) {
-            Toast.makeText(context, billingNotice, Toast.LENGTH_SHORT).show()
-            onClearBillingNotice()
-        }
-    }
     LaunchedEffect(exportStatus) {
         if (!exportStatus.isNullOrBlank()) {
             Toast.makeText(context, exportStatus, Toast.LENGTH_SHORT).show()
@@ -339,10 +314,6 @@ fun ViewerScreen(
 
     fun startSaveCurrentFormat() {
         val loaded = loadedState ?: return
-        if (!isPro) {
-            showPaywallSheet = true
-            return
-        }
         val action = when (loaded.content) {
             is DocumentContent.Docx -> ExportAction.SAVE_DOCX
             is DocumentContent.Pptx -> ExportAction.SAVE_PPTX
@@ -489,7 +460,7 @@ fun ViewerScreen(
                                 IconButton(onClick = { showProToolsSheet = true }) {
                                     Icon(
                                         imageVector = if (isPdf) AppIcons.SwapHoriz else AppIcons.Edit,
-                                        contentDescription = if (isPdf) "PDF Tools and Convert (Pro)" else "Edit and Convert (Pro)",
+                                        contentDescription = if (isPdf) "PDF Tools and Convert" else "Edit and Convert",
                                         tint = if (loadedState.hasUnsavedEdits) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
@@ -626,7 +597,6 @@ fun ViewerScreen(
                             fontScale = textScale,
                             readingTheme = readingSettings.theme,
                             isEditing = isEditing,
-                            isPro = isPro,
                             jumpTarget = jumpTarget,
                             onScaleChange = { updateScale(it) },
                             onSpeakText = { text -> speaker.speak(text) },
@@ -634,10 +604,7 @@ fun ViewerScreen(
                             onAddRow = onAddSpreadsheetRow,
                             onSaveEdits = { startSaveCurrentFormat() },
                             onDoneEditing = { isEditing = false },
-                            onEnterEditMode = {
-                                if (isPro) isEditing = true else showPaywallSheet = true
-                            },
-                            onRequestPro = { showPaywallSheet = true },
+                            onEnterEditMode = { isEditing = true },
                             onPositionChanged = { p, s, lbl ->
                                 currentPrimary = p
                                 currentSecondary = s
@@ -836,7 +803,6 @@ fun ViewerScreen(
         ProToolsBottomSheet(
             content = loadedState.content,
             docType = loadedState.item.type,
-            isPro = isPro,
             hasUnsavedEdits = loadedState.hasUnsavedEdits,
             onSelectExport = { action -> startExportFlow(action) },
             onShareExport = { action -> startShareFlow(action) },
@@ -863,40 +829,7 @@ fun ViewerScreen(
                     else -> Unit
                 }
             },
-            onOpenPaywall = {
-                showProToolsSheet = false
-                showPaywallSheet = true
-            },
             onDismiss = { showProToolsSheet = false },
-        )
-    }
-
-    if (showPaywallSheet) {
-        ProPaywallSheet(
-            plans = proPlans,
-            isStoreReady = isStoreReady,
-            deviceId = deviceId,
-            onPurchase = { plan ->
-                val activity = context.findActivity()
-                if (activity != null) {
-                    onPurchasePlan(activity, plan)
-                }
-            },
-            onRedeemActivationCode = { code ->
-                val ok = onRedeemActivationCode(code)
-                if (ok) {
-                    showPaywallSheet = false
-                    showProToolsSheet = true
-                }
-                ok
-            },
-            onRestore = onRestorePurchases,
-            onEnablePreviewUnlock = {
-                onEnablePreviewUnlock()
-                showPaywallSheet = false
-                showProToolsSheet = true
-            },
-            onDismiss = { showPaywallSheet = false },
         )
     }
 

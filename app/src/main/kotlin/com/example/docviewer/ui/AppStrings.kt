@@ -13,11 +13,10 @@ data class LocalizedStrings(
     val noRecentDocs: String,
     val emptyRecentsHint: String,
     val browseFiles: String,
-    val premium: String,
-    val proBadge: String,
-    val upgradeTitle: String,
-    val upgradeSubtitle: String,
-    val buyPro: String,
+    val support: String,
+    val supportTitle: String,
+    val supportSubtitle: String,
+    val donateBtn: String,
     val scanDocId: String,
     val imagesToPdf: String,
     val mergePdfs: String,
@@ -35,11 +34,11 @@ data class LocalizedStrings(
 )
 
 object AppStrings {
-    fun of(language: AppLanguage, amountText: String): LocalizedStrings = when (language) {
+    fun of(language: AppLanguage, goalText: String = "\$25"): LocalizedStrings = when (language) {
         AppLanguage.ENGLISH -> LocalizedStrings(
             openFile = "Open File",
             openAnyDoc = "Open any document",
-            openDocDesc = "View PDF, DOCX, XLSX, XLS, and PPTX files right on your device — fast, clean, and 100% offline.",
+            openDocDesc = "View, scan, edit, sign & convert PDF, DOCX, XLSX, XLS, and PPTX files right on your device — 100% free & offline.",
             browseStorage = "Browse Device Storage",
             searchRecentsHint = "Search starred & recent files...",
             starredTitle = "Starred",
@@ -47,15 +46,10 @@ object AppStrings {
             noRecentDocs = "No recent documents yet",
             emptyRecentsHint = "Tap 'Open File' to browse your device, or open any supported document from your Files app.",
             browseFiles = "Browse Files",
-            premium = "Premium",
-            proBadge = "PRO",
-            upgradeTitle = "Upgrade to DocViewer Premium",
-            upgradeSubtitle = if (amountText.isNotBlank()) {
-                "Scan, edit, sign & convert all docs offline • $amountText permanent"
-            } else {
-                "Scan, edit, sign & convert all docs offline • One-time permanent unlock"
-            },
-            buyPro = "Buy Pro",
+            support = "Support",
+            supportTitle = "100% Free & Open Source",
+            supportSubtitle = "Support future updates & our $goalText Google Play publishing fund",
+            donateBtn = "Donate",
             scanDocId = "Scan Doc / ID",
             imagesToPdf = "Images → PDF",
             mergePdfs = "Merge PDFs",
@@ -74,7 +68,7 @@ object AppStrings {
         AppLanguage.SINHALA -> LocalizedStrings(
             openFile = "ගොනුව විවෘත කරන්න",
             openAnyDoc = "ඕනෑම ලේඛනයක් විවෘත කරන්න",
-            openDocDesc = "PDF, Word, Excel සහ PowerPoint ගොනු අන්තර්ජාලය නොමැතිව ඔබගේ දුරකථනයෙන් කියවන්න.",
+            openDocDesc = "PDF, Word, Excel සහ PowerPoint ගොනු නොමිලේ සහ අන්තර්ජාලය නොමැතිව කියවන්න, ස්කෑන් කරන්න හා සංස්කරණය කරන්න.",
             browseStorage = "ගොනු තෝරන්න",
             searchRecentsHint = "ගොනු සොයන්න...",
             starredTitle = "තරු ලකුණු කළ ගොනු",
@@ -82,15 +76,10 @@ object AppStrings {
             noRecentDocs = "තවම මෑත ගොනු නොමැත",
             emptyRecentsHint = "ලේඛනයක් විවෘත කිරීමට 'ගොනුව විවෘත කරන්න' ඔබන්න.",
             browseFiles = "ගොනු පිරික්සන්න",
-            premium = "Pro",
-            proBadge = "PRO",
-            upgradeTitle = "DocViewer Premium වෙත යන්න",
-            upgradeSubtitle = if (amountText.isNotBlank()) {
-                "ස්කෑන්, සංස්කරණය, අත්සන් හා PDF පරිවර්තනය • $amountText ස්ථිරවම"
-            } else {
-                "ස්කෑන්, සංස්කරණය, අත්සන් හා PDF පරිවර්තනය • එක් වරක් ගෙවා ස්ථිරවම"
-            },
-            buyPro = "ගන්න",
+            support = "උදව්",
+            supportTitle = "100% නොමිලේ හා විවෘත කේතය",
+            supportSubtitle = "Google Play ප්‍රකාශන අරමුදල ($goalText) සහ යාවත්කාලීන සඳහා සහාය වන්න",
+            donateBtn = "සහාය",
             scanDocId = "ස්කෑන් / ID",
             imagesToPdf = "පින්තූර → PDF",
             mergePdfs = "PDF එක්කරන්න",
@@ -109,7 +98,7 @@ object AppStrings {
         AppLanguage.TAMIL -> LocalizedStrings(
             openFile = "கோப்பைத் திற",
             openAnyDoc = "எந்த ஆவணத்தையும் திற",
-            openDocDesc = "PDF, Word, Excel மற்றும் PowerPoint கோப்புகளை இணையம் இன்றி உங்கள் தொலைபேசியில் படிக்கவும்.",
+            openDocDesc = "PDF, Word, Excel மற்றும் PowerPoint கோப்புகளை இலவசமாகவும் இணையம் இன்றியும் திறக்க, ஸ்கேன் செய்ய மற்றும் திருத்தவும்.",
             browseStorage = "கோப்புகளைத் தேடு",
             searchRecentsHint = "கோப்புகளைத் தேடு...",
             starredTitle = "நட்சத்திரமிட்டவை",
@@ -117,15 +106,10 @@ object AppStrings {
             noRecentDocs = "சமீபத்திய ஆவணங்கள் இல்லை",
             emptyRecentsHint = "ஆவணத்தைத் திறக்க 'கோப்பைத் திற' என்பதைத் தட்டவும்.",
             browseFiles = "கோப்புகளைப் பார்",
-            premium = "Pro",
-            proBadge = "PRO",
-            upgradeTitle = "DocViewer Premium பெறவும்",
-            upgradeSubtitle = if (amountText.isNotBlank()) {
-                "ஸ்கேன், திருத்தம், கையொப்பம் & PDF மாற்றம் • $amountText நிரந்தரம்"
-            } else {
-                "ஸ்கேன், திருத்தம், கையொப்பம் & PDF மாற்றம் • ஒருமுறை நிரந்தர அணுகல்"
-            },
-            buyPro = "வாங்கு",
+            support = "ஆதரவு",
+            supportTitle = "100% இலவசம் & திறந்த மூல மென்பொருள்",
+            supportSubtitle = "எதிர்கால புதுப்பிப்புகள் மற்றும் Google Play வெளியீட்டு நிதி ($goalText) உதவவும்",
+            donateBtn = "நன்கொடை",
             scanDocId = "ஸ்கேன் / ID",
             imagesToPdf = "படம் → PDF",
             mergePdfs = "PDF இணை",

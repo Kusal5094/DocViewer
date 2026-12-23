@@ -32,7 +32,6 @@ androidx-test-espresso-core = { module = "androidx.test.espresso:espresso-core",
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 junit = { module = "junit:junit", version.ref = "junit" }
 jxl = { module = "net.sourceforge.jexcelapi:jxl", version.ref = "jxl" }
-play-billing = { module = "com.android.billingclient:billing-ktx", version = "7.1.1" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 
 [plugins]

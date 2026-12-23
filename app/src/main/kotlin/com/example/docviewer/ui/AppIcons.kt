@@ -924,21 +924,18 @@ object AppIcons {
         }
     }
 
-    val Crown: ImageVector by lazy {
-        icon("Crown") {
+    val Heart: ImageVector by lazy {
+        icon("Heart") {
             path(fill = SolidColor(Color.Black)) {
-                moveTo(5f, 16f)
-                lineTo(3f, 6f)
-                lineTo(8.5f, 10.5f)
-                lineTo(12f, 4f)
-                lineTo(15.5f, 10.5f)
-                lineTo(21f, 6f)
-                lineTo(19f, 16f)
-                close()
-                moveTo(5f, 18f)
-                horizontalLineTo(19f)
-                verticalLineTo(20f)
-                horizontalLineTo(5f)
+                moveTo(12f, 21.35f)
+                lineToRelative(-1.45f, -1.32f)
+                curveTo(5.4f, 15.36f, 2f, 12.28f, 2f, 8.5f)
+                curveTo(2f, 5.42f, 4.42f, 3f, 7.5f, 3f)
+                curveToRelative(1.74f, 0f, 3.41f, 0.81f, 4.5f, 2.09f)
+                curveTo(13.09f, 3.81f, 14.76f, 3f, 16.5f, 3f)
+                curveTo(19.58f, 3f, 22f, 5.42f, 22f, 8.5f)
+                curveToRelative(0f, 3.78f, -3.4f, 6.86f, -8.55f, 11.54f)
+                lineTo(12f, 21.35f)
                 close()
             }
         }

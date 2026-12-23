@@ -60,19 +60,19 @@ import java.util.Date
 import java.util.Locale
 
 private val StarGold = Color(0xFFF59E0B)
-private val StarGoldLightText = Color(0xFF92400E)
-private val StarGoldDarkText = Color(0xFFFBBF24)
+private val HeartRose = Color(0xFFE11D48)
+private val HeartRoseLightText = Color(0xFF9F1239)
+private val HeartRoseDarkText = Color(0xFFFDA4AF)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     recentFiles: List<DocumentItem>,
     selectedFilter: DocumentType?,
-    isPro: Boolean,
     appLanguage: AppLanguage,
-    proPriceText: String = BuildConfig.PAYMENT_AMOUNT,
+    donationGoalText: String = BuildConfig.DONATION_GOAL,
     onSelectLanguage: (AppLanguage) -> Unit,
-    onOpenPremium: () -> Unit,
+    onOpenSupport: () -> Unit,
     onOpenScanner: () -> Unit,
     onPickImagesToPdf: () -> Unit,
     onPickMergePdfs: () -> Unit,
@@ -89,8 +89,8 @@ fun HomeScreen(
     var showCreateDocDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showClearRecentsConfirm by remember { mutableStateOf(false) }
-    val strings = AppStrings.of(appLanguage, proPriceText)
-    val goldLabelColor = if (isSystemInDarkTheme()) StarGoldDarkText else StarGoldLightText
+    val strings = AppStrings.of(appLanguage, donationGoalText)
+    val supportLabelColor = if (isSystemInDarkTheme()) HeartRoseDarkText else HeartRoseLightText
 
     val matchingFiles = recentFiles.filter { item ->
         val matchesType = selectedFilter == null || item.type == selectedFilter
@@ -151,11 +151,10 @@ fun HomeScreen(
                         }
                     }
                     Surface(
-                        onClick = { onOpenPremium() },
-                        enabled = !isPro,
+                        onClick = onOpenSupport,
                         shape = RoundedCornerShape(999.dp),
-                        color = StarGold.copy(alpha = if (isPro) 0.16f else 0.22f),
-                        border = BorderStroke(1.dp, StarGold),
+                        color = HeartRose.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, HeartRose.copy(alpha = 0.55f)),
                         modifier = Modifier.padding(end = 10.dp),
                     ) {
                         Row(
@@ -164,16 +163,16 @@ fun HomeScreen(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         ) {
                             Icon(
-                                imageVector = AppIcons.Crown,
-                                contentDescription = if (isPro) "DocViewer Pro active" else null,
-                                tint = goldLabelColor,
+                                imageVector = AppIcons.Heart,
+                                contentDescription = "Support development",
+                                tint = HeartRose,
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = if (isPro) strings.proBadge else strings.premium,
+                                text = strings.support,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = goldLabelColor,
+                                color = supportLabelColor,
                             )
                         }
                     }
@@ -204,7 +203,7 @@ fun HomeScreen(
                 }
             }
 
-            // Quick Pro Tools 2x2 grid: Scan Doc/ID, Images -> PDF, Merge PDFs, + New Blank Document
+            // Quick Tools 2x2 grid (100% Free): Scan Doc/ID, Images -> PDF, Merge PDFs, + New Blank Document
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -215,16 +214,14 @@ fun HomeScreen(
                             icon = AppIcons.DocumentScanner,
                             label = strings.scanDocId,
                             accent = Color(0xFF0284C7),
-                            locked = !isPro,
-                            onClick = { if (isPro) onOpenScanner() else onOpenPremium() },
+                            onClick = onOpenScanner,
                             modifier = Modifier.weight(1f),
                         )
                         HomeQuickToolCard(
                             icon = AppIcons.Image,
                             label = strings.imagesToPdf,
                             accent = DocumentType.PDF.accentColor,
-                            locked = !isPro,
-                            onClick = { if (isPro) onPickImagesToPdf() else onOpenPremium() },
+                            onClick = onPickImagesToPdf,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -236,76 +233,72 @@ fun HomeScreen(
                             icon = AppIcons.MergePdf,
                             label = strings.mergePdfs,
                             accent = DocumentType.PPTX.accentColor,
-                            locked = !isPro,
-                            onClick = { if (isPro) onPickMergePdfs() else onOpenPremium() },
+                            onClick = onPickMergePdfs,
                             modifier = Modifier.weight(1f),
                         )
                         HomeQuickToolCard(
                             icon = AppIcons.Add,
                             label = strings.newDoc,
                             accent = DocumentType.DOCX.accentColor,
-                            locked = !isPro,
-                            onClick = { if (isPro) showCreateDocDialog = true else onOpenPremium() },
+                            onClick = { showCreateDocDialog = true },
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
             }
 
-            if (!isPro) {
-                item {
-                    Surface(
-                        onClick = onOpenPremium,
-                        shape = RoundedCornerShape(14.dp),
-                        color = StarGold.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, StarGold.copy(alpha = 0.7f)),
-                        modifier = Modifier.fillMaxWidth(),
+            item {
+                Surface(
+                    onClick = onOpenSupport,
+                    shape = RoundedCornerShape(14.dp),
+                    color = HeartRose.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, HeartRose.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(HeartRose.copy(alpha = 0.16f)),
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(StarGold.copy(alpha = 0.22f)),
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Crown,
-                                    contentDescription = null,
-                                    tint = StarGold,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.upgradeTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    text = strings.upgradeSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = StarGold,
-                            ) {
-                                Text(
-                                    text = strings.buyPro,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1C1917),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
+                            Icon(
+                                imageVector = AppIcons.Heart,
+                                contentDescription = null,
+                                tint = HeartRose,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.supportTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = strings.supportSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = HeartRose,
+                        ) {
+                            Text(
+                                text = strings.donateBtn,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
                         }
                     }
                 }
@@ -506,7 +499,6 @@ private fun HomeQuickToolCard(
     icon: ImageVector,
     label: String,
     accent: Color,
-    locked: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -524,29 +516,19 @@ private fun HomeQuickToolCard(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 12.dp),
         ) {
-            Box(contentAlignment = Alignment.TopEnd) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accent.copy(alpha = 0.14f)),
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                if (locked) {
-                    Icon(
-                        imageVector = AppIcons.Crown,
-                        contentDescription = "Pro feature",
-                        tint = StarGold,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp),
+                )
             }
             Text(
                 text = label,

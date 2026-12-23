@@ -37,7 +37,7 @@ import com.example.docviewer.parser.DocumentLoader
 import com.example.docviewer.ui.AppStrings
 import com.example.docviewer.ui.DocViewerViewModel
 import com.example.docviewer.ui.HomeScreen
-import com.example.docviewer.ui.ProPaywallSheet
+import com.example.docviewer.ui.DonationSheet
 import com.example.docviewer.ui.ViewerScreen
 import com.example.docviewer.ui.ViewerUiState
 import com.example.docviewer.ui.scanner.DocumentScannerDialog
@@ -103,13 +103,9 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
     val selectedFilter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     val viewerState by viewModel.viewerState.collectAsStateWithLifecycle()
     val readingSettings by viewModel.readingSettings.collectAsStateWithLifecycle()
-    val isPro by viewModel.isPro.collectAsStateWithLifecycle()
-    val isStoreReady by viewModel.isStoreReady.collectAsStateWithLifecycle()
-    val proPlans by viewModel.proPlans.collectAsStateWithLifecycle()
-    val billingNotice by viewModel.billingNotice.collectAsStateWithLifecycle()
     val exportStatus by viewModel.exportStatus.collectAsStateWithLifecycle()
     val sharePayload by viewModel.sharePayload.collectAsStateWithLifecycle()
-    var showHomePaywall by remember { mutableStateOf(false) }
+    var showHomeSupport by remember { mutableStateOf(false) }
     var showHomeScanner by rememberSaveable { mutableStateOf(false) }
     var pendingHomeScan by remember { mutableStateOf<ScanOutputResult?>(null) }
     var pendingHomeScanAsImage by remember { mutableStateOf(false) }
@@ -117,12 +113,7 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
     var pendingHomeTask by remember { mutableStateOf<PendingHomePdfTask?>(null) }
     var showHomeSaveOrShareDialog by remember { mutableStateOf(false) }
 
-    val effectivePriceText = if (isStoreReady) {
-        proPlans.firstOrNull()?.priceText.orEmpty().ifBlank { BuildConfig.PAYMENT_AMOUNT }
-    } else {
-        BuildConfig.PAYMENT_AMOUNT
-    }
-    val strings = AppStrings.of(readingSettings.language, effectivePriceText)
+    val strings = AppStrings.of(readingSettings.language, BuildConfig.DONATION_GOAL)
 
     // Launch native Android Share sheet whenever a converted/merged/signed export is ready to share
     LaunchedEffect(sharePayload) {
@@ -199,13 +190,6 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
     }
 
     if (viewerState is ViewerUiState.Idle) {
-        LaunchedEffect(billingNotice) {
-            val msg = billingNotice
-            if (!msg.isNullOrBlank()) {
-                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                viewModel.billingManager.clearNotice()
-            }
-        }
         LaunchedEffect(exportStatus) {
             val msg = exportStatus
             if (!msg.isNullOrBlank()) {
@@ -217,11 +201,10 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
         HomeScreen(
             recentFiles = recentFiles,
             selectedFilter = selectedFilter,
-            isPro = isPro,
             appLanguage = readingSettings.language,
-            proPriceText = effectivePriceText,
+            donationGoalText = BuildConfig.DONATION_GOAL,
             onSelectLanguage = viewModel::setAppLanguage,
-            onOpenPremium = { showHomePaywall = true },
+            onOpenSupport = { showHomeSupport = true },
             onOpenScanner = { showHomeScanner = true },
             onPickImagesToPdf = { pickImagesLauncher.launch(arrayOf("image/*")) },
             onPickMergePdfs = { pickPdfsToMergeLauncher.launch(arrayOf("application/pdf")) },
@@ -320,41 +303,17 @@ private fun DocViewerApp(activity: Activity, viewModel: DocViewerViewModel) {
             )
         }
 
-        if (showHomePaywall) {
-            ProPaywallSheet(
-                plans = proPlans,
-                isStoreReady = isStoreReady,
-                deviceId = viewModel.billingManager.deviceId,
-                onPurchase = { plan -> viewModel.billingManager.launchPurchase(activity, plan) },
-                onRedeemActivationCode = { code ->
-                    val ok = viewModel.billingManager.redeemActivationCode(code)
-                    if (ok) showHomePaywall = false
-                    ok
-                },
-                onRestore = viewModel.billingManager::restorePurchases,
-                onEnablePreviewUnlock = {
-                    viewModel.billingManager.enablePreviewUnlock()
-                    showHomePaywall = false
-                },
-                onDismiss = { showHomePaywall = false },
+        if (showHomeSupport) {
+            DonationSheet(
+                onDismiss = { showHomeSupport = false },
             )
         }
     } else {
         ViewerScreen(
             state = viewerState,
             readingSettings = readingSettings,
-            isPro = isPro,
-            isStoreReady = isStoreReady,
-            deviceId = viewModel.billingManager.deviceId,
-            proPlans = proPlans,
-            billingNotice = billingNotice,
             exportStatus = exportStatus,
-            onClearBillingNotice = viewModel.billingManager::clearNotice,
             onClearExportStatus = viewModel::clearExportStatus,
-            onPurchasePlan = viewModel.billingManager::launchPurchase,
-            onRedeemActivationCode = viewModel.billingManager::redeemActivationCode,
-            onRestorePurchases = viewModel.billingManager::restorePurchases,
-            onEnablePreviewUnlock = viewModel.billingManager::enablePreviewUnlock,
             onSetReadingTheme = viewModel::setReadingTheme,
             onSetDefaultTextScale = viewModel::setDefaultTextScale,
             onSetRelaxedLineSpacing = viewModel::setRelaxedLineSpacing,

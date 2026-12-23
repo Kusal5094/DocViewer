@@ -104,14 +104,12 @@ fun availableExportActions(content: DocumentContent, docType: DocumentType): Lis
 fun ProToolsBottomSheet(
     content: DocumentContent,
     docType: DocumentType,
-    isPro: Boolean,
     hasUnsavedEdits: Boolean,
     onSelectExport: (ExportAction) -> Unit,
     onShareExport: (ExportAction) -> Unit,
     onOpenScannerToAttach: () -> Unit,
     onOpenEditor: () -> Unit,
     onAddNewRowOrSlide: () -> Unit,
-    onOpenPaywall: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -141,15 +139,14 @@ fun ProToolsBottomSheet(
                     fontWeight = FontWeight.Bold,
                 )
                 Surface(
-                    color = if (isPro) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.clickable(enabled = !isPro) { onOpenPaywall() },
                 ) {
                     Text(
-                        text = if (isPro) "PRO ACTIVE" else "PRO",
+                        text = "100% FREE",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (isPro) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
@@ -181,7 +178,7 @@ fun ProToolsBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Button(
-                        onClick = { if (isPro) onOpenEditor() else onOpenPaywall() },
+                        onClick = onOpenEditor,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
@@ -198,7 +195,7 @@ fun ProToolsBottomSheet(
                     }
                     if (content is DocumentContent.Pptx || content is DocumentContent.Docx) {
                         OutlinedButton(
-                            onClick = { if (isPro) onAddNewRowOrSlide() else onOpenPaywall() },
+                            onClick = onAddNewRowOrSlide,
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
@@ -219,7 +216,7 @@ fun ProToolsBottomSheet(
             }
 
             OutlinedCard(
-                onClick = { if (isPro) onOpenScannerToAttach() else onOpenPaywall() },
+                onClick = onOpenScannerToAttach,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -247,14 +244,6 @@ fun ProToolsBottomSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (!isPro) {
-                        Icon(
-                            imageVector = AppIcons.Lock,
-                            contentDescription = "Pro feature",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
                 }
             }
 
@@ -266,7 +255,7 @@ fun ProToolsBottomSheet(
 
             for (action in exports) {
                 OutlinedCard(
-                    onClick = { if (isPro) onSelectExport(action) else onOpenPaywall() },
+                    onClick = { onSelectExport(action) },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -298,23 +287,14 @@ fun ProToolsBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (isPro) {
-                            IconButton(
-                                onClick = { onShareExport(action) },
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Share,
-                                    contentDescription = "Convert and share",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        } else {
+                        IconButton(
+                            onClick = { onShareExport(action) },
+                        ) {
                             Icon(
-                                imageVector = AppIcons.Lock,
-                                contentDescription = "Pro feature",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
+                                imageVector = AppIcons.Share,
+                                contentDescription = "Convert and share",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }

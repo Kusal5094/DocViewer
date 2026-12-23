@@ -1,6 +1,6 @@
 # Publishing DocViewer to Google Play Store
 
-This guide covers everything required to sign, bundle, and publish **DocViewer** (`com.kusal.docviewer`) on the Google Play Console.
+This guide covers everything required to sign, bundle, and publish **DocViewer** (`com.kusal.docviewer`) on the Google Play Console as a **100% free** app.
 
 ## 1. Generate Your Private Upload Keystore (One-Time Setup)
 
@@ -25,29 +25,19 @@ keyPassword=YOUR_KEY_PASSWORD
 
 ## 3. Build the Signed Android App Bundle (`.aab`)
 
-Google Play requires `.aab` bundles for new apps (pass `-PplayStore=true` so off-Play bank transfer instructions are automatically stripped for Google Play review):
-
 ```powershell
 cd C:\Users\User\DocViewer
-.\gradlew.bat bundleRelease -PplayStore=true
+.\gradlew.bat bundleRelease
 ```
 
 The signed bundle is generated at:
 `app\build\outputs\bundle\release\app-release.aab`
 
-## 4. Configure Google Play Billing Product
+> Note: Before uploading to Google Play, ensure your `donation.properties` complies with Google Play's Payments policy (optional external links/donations for a 100% free app with no unlocked digital features; no in-app billing required).
 
-In **Google Play Console → Monetize → Products → In-app products**:
-1. Create a single **One-time in-app product**:
-   - **Product ID**: `docviewer_pro_lifetime`
-   - **Name**: `DocViewer Pro (Permanent Full Access)`
-   - **Recommended Price**: **LKR 500** for Sri Lanka (and ~USD 1.49 / localized equivalent for other countries — no recurring subscriptions).
-
-This exact Product ID is configured in `ProBillingManager.kt`, and Google Play automatically displays the user's local currency price in the app once published.
-
-## 5. Host Privacy Policy & Complete Play Console Checklist
+## 4. Host Privacy Policy & Complete Play Console Checklist
 
 - Enable **GitHub Pages** on this repository (`Settings → Pages → Branch: main, Folder: /docs`) to publish your Privacy Policy at:
   `https://kusal5094.github.io/DocViewer/privacy-policy.html`
-- **Data Safety Form**: Declare no document data collected; declare Google Play purchase history solely for Pro entitlement verification.
+- **Data Safety Form**: Declare no user data collected, no ads, and no tracking.
 - **App Access / Closed Testing**: Personal Play Console accounts require 12 opted-in testers on a Closed Testing track for 14 days before Production access is unlocked.

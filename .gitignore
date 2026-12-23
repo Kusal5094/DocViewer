@@ -17,9 +17,10 @@ build/
 /build/
 app/build/
 
-# Local configuration, private billing/licensing module, admin tools & signing secrets
+# Local configuration, private backups, admin tools & signing secrets
 local.properties
 keystore.properties
+donation.properties
 pro_release.properties
 pro_release.properties.example
 tools/

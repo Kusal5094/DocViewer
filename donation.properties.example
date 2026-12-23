@@ -1,0 +1,11 @@
+# Copy this file to `donation.properties` (gitignored) to include optional
+# voluntary donation details inside your own signed APK build.
+# Leave fields blank if you do not want to display bank transfer details.
+donationGoal=$25
+donationBankName=
+donationBranch=
+donationAccountName=
+donationAccountNumber=
+donationWhatsapp=
+# Optional HTTPS URL (e.g. https://github.com/sponsors/YOUR_USER or https://ko-fi.com/YOUR_PAGE)
+donationLink=

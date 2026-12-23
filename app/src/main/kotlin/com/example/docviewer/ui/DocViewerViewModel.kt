@@ -5,9 +5,6 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.docviewer.billing.ProAccessController
-import com.example.docviewer.billing.ProAccessFactory
-import com.example.docviewer.billing.ProPlanUi
 import com.example.docviewer.converter.DocumentWriters
 import com.example.docviewer.converter.PdfExportConverter
 import com.example.docviewer.converter.SignaturePayload
@@ -70,14 +67,9 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     private val recentRepo = RecentFilesRepository(application.applicationContext)
     private val readingPrefs = ReadingPreferencesRepository(application.applicationContext)
     private val progressRepo = DocumentProgressRepository(application.applicationContext)
-    val billingManager: ProAccessController = ProAccessFactory.create(application.applicationContext)
 
     val recentFiles: StateFlow<List<DocumentItem>> = recentRepo.recentFiles
     val readingSettings: StateFlow<ReadingSettings> = readingPrefs.settings
-    val isPro: StateFlow<Boolean> = billingManager.isPro
-    val isStoreReady: StateFlow<Boolean> = billingManager.isStoreReady
-    val proPlans: StateFlow<List<ProPlanUi>> = billingManager.plans
-    val billingNotice: StateFlow<String?> = billingManager.billingNotice
 
     private val _exportStatus = MutableStateFlow<String?>(null)
     val exportStatus: StateFlow<String?> = _exportStatus.asStateFlow()
@@ -134,7 +126,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun undoEdit() {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         if (undoStack.isEmpty()) return
         val previous = undoStack.removeLast()
@@ -149,7 +140,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun redoEdit() {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         if (redoStack.isEmpty()) return
         val next = redoStack.removeLast()
@@ -171,14 +161,7 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         readingPrefs.updateLanguage(language)
     }
 
-    private fun requireProOrNotice(): Boolean {
-        if (isPro.value) return true
-        _exportStatus.value = "DocViewer Pro is required for this feature."
-        return false
-    }
-
     fun createNewDocument(type: DocumentType, rawTitle: String) {
-        if (!requireProOrNotice()) return
         activeLoadJob?.cancel()
         cleanupActivePdfCache()
         clearEditHistory()
@@ -429,7 +412,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateDocxParagraphText(blockIndex: Int, newText: String) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val docx = loaded.content as? DocumentContent.Docx ?: return
         if (blockIndex !in docx.blocks.indices) return
@@ -458,7 +440,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addDocxBlock(headingLevel: Int = 0, isBullet: Boolean = false): Int {
-        if (!requireProOrNotice()) return -1
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return -1
         val docx = loaded.content as? DocumentContent.Docx ?: return -1
         recordUndoSnapshot(docx, bucketKey = null)
@@ -478,7 +459,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteDocxBlock(blockIndex: Int) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val docx = loaded.content as? DocumentContent.Docx ?: return
         if (blockIndex !in docx.blocks.indices) return
@@ -493,7 +473,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateDocxTableCell(blockIndex: Int, rowIndex: Int, colIndex: Int, newText: String) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val docx = loaded.content as? DocumentContent.Docx ?: return
         val table = docx.blocks.getOrNull(blockIndex) as? DocxBlock.Table ?: return
@@ -518,7 +497,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addDocxTableRow(blockIndex: Int) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val docx = loaded.content as? DocumentContent.Docx ?: return
         val table = docx.blocks.getOrNull(blockIndex) as? DocxBlock.Table ?: return
@@ -535,7 +513,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateSpreadsheetCell(sheetIndex: Int, rowNumber: Int, colIndex: Int, newValue: String) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val sheetDoc = loaded.content as? DocumentContent.Spreadsheet ?: return
         if (sheetIndex !in sheetDoc.sheets.indices) return
@@ -565,7 +542,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addSpreadsheetRow(sheetIndex: Int): Int {
-        if (!requireProOrNotice()) return -1
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return -1
         val sheetDoc = loaded.content as? DocumentContent.Spreadsheet ?: return -1
         if (sheetIndex !in sheetDoc.sheets.indices) return -1
@@ -593,7 +569,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updatePptxSlide(slideIndex: Int, title: String, bodyLines: List<String>, notes: String) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val pptx = loaded.content as? DocumentContent.Pptx ?: return
         if (slideIndex !in pptx.slides.indices) return
@@ -637,7 +612,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updatePptxTableCell(slideIndex: Int, elementIndex: Int, rowIndex: Int, colIndex: Int, newText: String) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val pptx = loaded.content as? DocumentContent.Pptx ?: return
         val slide = pptx.slides.getOrNull(slideIndex) ?: return
@@ -665,7 +639,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addPptxTableRow(slideIndex: Int, elementIndex: Int) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val pptx = loaded.content as? DocumentContent.Pptx ?: return
         val slide = pptx.slides.getOrNull(slideIndex) ?: return
@@ -685,7 +658,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addPptxSlide(): Int {
-        if (!requireProOrNotice()) return -1
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return -1
         val pptx = loaded.content as? DocumentContent.Pptx ?: return -1
         recordUndoSnapshot(pptx, bucketKey = null)
@@ -767,7 +739,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         pdfCurrentPage0Based: Int = 0,
         signature: SignaturePayload? = null,
     ) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Exporting (${action.title})..."
@@ -845,7 +816,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
         pdfCurrentPage0Based: Int = 0,
         signature: SignaturePayload? = null,
     ) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Preparing ${action.extension.uppercase()} to share..."
@@ -885,7 +855,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun convertImagesToPdfToUri(imageUris: List<Uri>, outputUri: Uri) {
-        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Creating PDF from ${imageUris.size} image(s)..."
         viewModelScope.launch {
@@ -905,7 +874,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareImagesAsPdf(imageUris: List<Uri>) {
-        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Creating PDF from ${imageUris.size} image(s)..."
         viewModelScope.launch {
@@ -930,7 +898,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun mergePdfsToUri(pdfUris: List<Uri>, outputUri: Uri) {
-        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Merging ${pdfUris.size} PDF files..."
         viewModelScope.launch {
@@ -950,7 +917,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareMergedPdfs(pdfUris: List<Uri>) {
-        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Merging ${pdfUris.size} PDF files..."
         viewModelScope.launch {
@@ -975,7 +941,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun saveScanAsPdfToUri(scan: ScanOutputResult, outputUri: Uri) {
-        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Saving scanned PDF..."
         viewModelScope.launch {
@@ -995,7 +960,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun saveScanAsImageToUri(scan: ScanOutputResult, outputUri: Uri) {
-        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Saving scanned image..."
         viewModelScope.launch {
@@ -1016,7 +980,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareScanAsPdf(scan: ScanOutputResult) {
-        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Preparing scanned PDF to share..."
         viewModelScope.launch {
@@ -1041,7 +1004,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareScanAsImage(scan: ScanOutputResult) {
-        if (!requireProOrNotice()) return
         val ctx = getApplication<Application>().applicationContext
         _exportStatus.value = "Preparing scanned image to share..."
         viewModelScope.launch {
@@ -1066,7 +1028,6 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun attachScanToCurrentDocument(scan: ScanOutputResult) {
-        if (!requireProOrNotice()) return
         val loaded = _viewerState.value as? ViewerUiState.Loaded ?: return
         val label = if (scan.isTwoSideIdCard) "ID Card (Front & Back)" else "Scanned Document"
 
@@ -1202,6 +1163,5 @@ class DocViewerViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         super.onCleared()
         cleanupActivePdfCache()
-        billingManager.endConnection()
     }
 }
