@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.0.0)'
+        description: 'Release tag (e.g. v2.0.1)'
         required: true
-        default: 'v2.0.0'
+        default: 'v2.0.1'
 
 permissions:
   contents: write
@@ -31,7 +31,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run public unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: chmod +x ./gradlew && ./gradlew testDebugUnitTest --stacktrace
 
       - name: Publish official signed release APK if present in releases/
         env:

@@ -14,12 +14,12 @@
 
 Every feature in DocViewer is **completely free** — no ads, no paywalls, no subscriptions, and no tracking:
 
-- **Direct APK Download**: [**Download DocViewer v2.0.0 (`DocViewer-v2.0.0.apk`, ~1.7 MB)**](releases/DocViewer-v2.0.0.apk?raw=true)
+- **Direct APK Download**: [**Download DocViewer v2.0.1 (`DocViewer-v2.0.1.apk`, ~1.7 MB)**](releases/DocViewer-v2.0.1.apk?raw=true)
 - **Website & Privacy Policy**: [DocViewer Homepage](https://kusal5094.github.io/DocViewer/) • [Privacy Policy](https://kusal5094.github.io/DocViewer/privacy-policy.html) • [Security Policy](SECURITY.md)
 - **Releases Page**: Check the [GitHub Releases](../../releases) tab for tagged builds.
 
 ### Installation Steps
-1. Tap the download link above on your Android phone to download `DocViewer-v2.0.0.apk`.
+1. Tap the download link above on your Android phone to download `DocViewer-v2.0.1.apk`.
 2. Open the downloaded file from your Notifications or Files app.
 3. If prompted, allow **Install unknown apps** for your browser or file manager, then tap **Install**.
 
@@ -82,7 +82,7 @@ DocViewer/
 │   ├── index.html                     # DocViewer landing page (GitHub Pages)
 │   └── privacy-policy.html            # Privacy Policy (GitHub Pages)
 ├── releases/
-│   └── DocViewer-v2.0.0.apk           # Ready-to-install signed Android APK
+│   └── DocViewer-v2.0.1.apk           # Ready-to-install signed Android APK
 ├── donation.properties.example        # Optional local donation config template
 ├── PLAY_STORE_RELEASE.md              # Signed .aab & Play Console launch guide
 ├── SECURITY.md                        # Security & privacy policy
@@ -159,8 +159,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 After building and committing your signed APK at `releases/DocViewer-vX.Y.Z.apk`, push the matching tag to run tests and publish the official GitHub Release:
 
 ```bash
-git tag v2.0.0
-git push origin v2.0.0
+git tag v2.0.1
+git push origin v2.0.1
 ```
 
 ## License

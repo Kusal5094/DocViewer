@@ -12,7 +12,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,6 +73,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -79,6 +83,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -456,13 +461,9 @@ fun DocumentScannerDialog(
             .fillMaxSize()
             .zIndex(100f)
             .background(MaterialTheme.colorScheme.background)
+            // Swallow stray taps on empty scanner space without stealing child drag gestures
             .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        event.changes.forEach { it.consume() }
-                    }
-                }
+                detectTapGestures { }
             },
     ) {
         Scaffold(
@@ -785,6 +786,10 @@ fun DocumentScannerDialog(
                             val rawBmp = pendingRawBitmap
                             if (rawBmp != null) {
                                 val cropImageBitmap = remember(rawBmp) { rawBmp.asImageBitmap() }
+                                val liveColorFilter = remember(selectedFilter) {
+                                    DocumentEdgeScanner.previewColorMatrixValues(selectedFilter)
+                                        ?.let { ColorFilter.colorMatrix(ColorMatrix(it)) }
+                                }
                                 var activeCorner by remember { mutableIntStateOf(-1) }
                                 var loupeOnRight by remember { mutableStateOf(true) }
                                 Column(
@@ -794,7 +799,7 @@ fun DocumentScannerDialog(
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
                                     Text(
-                                        text = "Drag any corner handle to fine-tune with the zoom bubble.",
+                                        text = "Drag any corner handle to fine-tune with the zoom bubble • ${selectedFilter.label}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center,
@@ -820,11 +825,14 @@ fun DocumentScannerDialog(
 
                                         InteractiveQuadCropCanvas(
                                             imageBitmap = cropImageBitmap,
+                                            previewColorFilter = liveColorFilter,
                                             quad = detectedQuad,
                                             activeCorner = activeCorner,
                                             onActiveCornerChange = { idx, startXNormalized ->
-                                                if (idx >= 0 && activeCorner < 0) {
-                                                    loupeOnRight = startXNormalized < 0.5f
+                                                if (idx >= 0) {
+                                                    if (activeCorner < 0) {
+                                                        loupeOnRight = startXNormalized < 0.5f
+                                                    }
                                                 }
                                                 activeCorner = idx
                                             },
@@ -1102,6 +1110,7 @@ fun DocumentScannerDialog(
 @Composable
 private fun InteractiveQuadCropCanvas(
     imageBitmap: ImageBitmap,
+    previewColorFilter: ColorFilter?,
     quad: DocumentQuad,
     activeCorner: Int,
     onActiveCornerChange: (index: Int, startXNormalized: Float) -> Unit,
@@ -1109,86 +1118,116 @@ private fun InteractiveQuadCropCanvas(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val hitRadiusPx = with(density) { 48.dp.toPx() }
+    val hitRadiusPx = with(density) { 56.dp.toPx() }
     var boxSize by remember { mutableStateOf(IntSize(1, 1)) }
     val latestQuad by rememberUpdatedState(quad)
-    val latestActiveCorner by rememberUpdatedState(activeCorner)
     val latestOnActiveCornerChange by rememberUpdatedState(onActiveCornerChange)
     val latestOnQuadChange by rememberUpdatedState(onQuadChange)
 
     Box(
         modifier = modifier
             .onSizeChanged { boxSize = it }
-            // Keyed on Unit (NOT quad!) so dragging never cancels/restarts mid-gesture -> 60fps butter smooth!
+            // Keyed on Unit with direct awaitEachGesture + local draggedCorner state so:
+            // 1) loupe & amber handle activate immediately on finger-down (zero slop wait),
+            // 2) dragging tracks finger 1:1 with zero recomposition lag,
+            // 3) sliding near boundaries projects along the convex axis instead of freezing.
             .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = { start ->
-                        val q = latestQuad
-                        val w = boxSize.width.coerceAtLeast(1).toFloat()
-                        val h = boxSize.height.coerceAtLeast(1).toFloat()
-                        val normCorners = listOf(q.topLeft, q.topRight, q.bottomRight, q.bottomLeft)
-                        val corners = normCorners.map { Offset(it.x * w, it.y * h) }
-                        var nearest = -1
-                        var minDist = hitRadiusPx
-                        corners.forEachIndexed { idx, pt ->
-                            val d = hypot(pt.x - start.x, pt.y - start.y)
-                            if (d < minDist) {
-                                minDist = d
-                                nearest = idx
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val w = boxSize.width.coerceAtLeast(1).toFloat()
+                    val h = boxSize.height.coerceAtLeast(1).toFloat()
+                    val q0 = latestQuad
+                    val normCorners = listOf(q0.topLeft, q0.topRight, q0.bottomRight, q0.bottomLeft)
+                    val corners = normCorners.map { Offset(it.x * w, it.y * h) }
+
+                    var nearest = -1
+                    var minDist = hitRadiusPx
+                    corners.forEachIndexed { idx, pt ->
+                        val d = hypot(pt.x - down.position.x, pt.y - down.position.y)
+                        if (d < minDist) {
+                            minDist = d
+                            nearest = idx
+                        }
+                    }
+                    if (nearest < 0) return@awaitEachGesture
+
+                    val pointerId = down.id
+                    val grabOffset = down.position - corners[nearest]
+                    down.consume()
+                    latestOnActiveCornerChange(nearest, normCorners[nearest].x)
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            if (change.positionChange() != Offset.Zero) {
+                                change.consume()
+                                val targetPx = change.position - grabOffset
+                                val tx = (targetPx.x / w).coerceIn(0.005f, 0.995f)
+                                val ty = (targetPx.y / h).coerceIn(0.005f, 0.995f)
+                                val cur = latestQuad
+
+                                fun withCorner(nx: Float, ny: Float): DocumentQuad = when (nearest) {
+                                    0 -> cur.copy(
+                                        topLeft = NormalizedPoint(
+                                            nx.coerceIn(0.005f, cur.topRight.x - 0.08f),
+                                            ny.coerceIn(0.005f, cur.bottomLeft.y - 0.08f),
+                                        )
+                                    )
+                                    1 -> cur.copy(
+                                        topRight = NormalizedPoint(
+                                            nx.coerceIn(cur.topLeft.x + 0.08f, 0.995f),
+                                            ny.coerceIn(0.005f, cur.bottomRight.y - 0.08f),
+                                        )
+                                    )
+                                    2 -> cur.copy(
+                                        bottomRight = NormalizedPoint(
+                                            nx.coerceIn(cur.bottomLeft.x + 0.08f, 0.995f),
+                                            ny.coerceIn(cur.topRight.y + 0.08f, 0.995f),
+                                        )
+                                    )
+                                    else -> cur.copy(
+                                        bottomLeft = NormalizedPoint(
+                                            nx.coerceIn(0.005f, cur.bottomRight.x - 0.08f),
+                                            ny.coerceIn(cur.topLeft.y + 0.08f, 0.995f),
+                                        )
+                                    )
+                                }
+
+                                val curPt = when (nearest) {
+                                    0 -> cur.topLeft
+                                    1 -> cur.topRight
+                                    2 -> cur.bottomRight
+                                    else -> cur.bottomLeft
+                                }
+
+                                val fullTry = withCorner(tx, ty)
+                                val next = when {
+                                    fullTry.isStrictlyConvex() -> fullTry
+                                    withCorner(tx, curPt.y).isStrictlyConvex() -> withCorner(tx, curPt.y)
+                                    withCorner(curPt.x, ty).isStrictlyConvex() -> withCorner(curPt.x, ty)
+                                    else -> cur
+                                }
+                                if (next != cur) {
+                                    latestOnQuadChange(next)
+                                }
                             }
                         }
-                        if (nearest >= 0) {
-                            latestOnActiveCornerChange(nearest, normCorners[nearest].x)
-                        } else {
-                            latestOnActiveCornerChange(-1, 0.5f)
-                        }
-                    },
-                    onDragEnd = { latestOnActiveCornerChange(-1, 0.5f) },
-                    onDragCancel = { latestOnActiveCornerChange(-1, 0.5f) },
-                    onDrag = { change, dragAmount ->
-                        val idx = latestActiveCorner
-                        if (idx < 0) return@detectDragGestures
-                        change.consume()
-                        val q = latestQuad
-                        val w = boxSize.width.coerceAtLeast(1).toFloat()
-                        val h = boxSize.height.coerceAtLeast(1).toFloat()
-                        val dx = dragAmount.x / w
-                        val dy = dragAmount.y / h
-                        val updated = when (idx) {
-                            0 -> {
-                                val nx = (q.topLeft.x + dx).coerceIn(0.005f, q.topRight.x - 0.08f)
-                                val ny = (q.topLeft.y + dy).coerceIn(0.005f, q.bottomLeft.y - 0.08f)
-                                q.copy(topLeft = NormalizedPoint(nx, ny))
-                            }
-                            1 -> {
-                                val nx = (q.topRight.x + dx).coerceIn(q.topLeft.x + 0.08f, 0.995f)
-                                val ny = (q.topRight.y + dy).coerceIn(0.005f, q.bottomRight.y - 0.08f)
-                                q.copy(topRight = NormalizedPoint(nx, ny))
-                            }
-                            2 -> {
-                                val nx = (q.bottomRight.x + dx).coerceIn(q.bottomLeft.x + 0.08f, 0.995f)
-                                val ny = (q.bottomRight.y + dy).coerceIn(q.topRight.y + 0.08f, 0.995f)
-                                q.copy(bottomRight = NormalizedPoint(nx, ny))
-                            }
-                            3 -> {
-                                val nx = (q.bottomLeft.x + dx).coerceIn(0.005f, q.bottomRight.x - 0.08f)
-                                val ny = (q.bottomLeft.y + dy).coerceIn(q.topLeft.y + 0.08f, 0.995f)
-                                q.copy(bottomLeft = NormalizedPoint(nx, ny))
-                            }
-                            else -> q
-                        }
-                        // Reject concave/bowtie corner positions so perspective warp is never inverted
-                        if (updated.isStrictlyConvex()) {
-                            latestOnQuadChange(updated)
-                        }
-                    },
-                )
+                    } finally {
+                        latestOnActiveCornerChange(-1, 0.5f)
+                    }
+                }
             },
     ) {
         Image(
             bitmap = imageBitmap,
             contentDescription = "Captured photo for edge crop",
             contentScale = ContentScale.FillBounds,
+            colorFilter = previewColorFilter,
             modifier = Modifier.fillMaxSize(),
         )
         Canvas(modifier = Modifier.fillMaxSize()) {
