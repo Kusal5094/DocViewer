@@ -35,8 +35,8 @@ android {
     applicationId = "com.kusal.docviewer"
     minSdk = 24
     targetSdk = 35
-    versionCode = 16
-    versionName = "2.3.0"
+    versionCode = 17
+    versionName = "2.4.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     buildConfigField(
@@ -92,6 +92,10 @@ android {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
+      ndk {
+        // Keep real Android phone ABIs (drops desktop x86/x86_64 emulator OCR libs to halve APK size)
+        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+      }
       if (!keystoreProps.getProperty("storeFile").isNullOrBlank()) {
         signingConfig = signingConfigs.getByName("release")
       }
@@ -147,6 +151,9 @@ dependencies {
   implementation(libs.jxl) {
     exclude(group = "log4j", module = "log4j")
   }
+
+  // Bundled 100% offline Latin/English OCR for Smart Scanner
+  implementation(libs.mlkit.text.recognition)
 
   // Arch Components
   implementation(libs.androidx.lifecycle.runtime.compose)

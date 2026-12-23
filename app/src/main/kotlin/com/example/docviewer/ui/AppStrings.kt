@@ -117,6 +117,14 @@ data class LocalizedStrings(
     val stampPosLabel: String,
     val stampBoxToggle: String,
     val shareShortBtn: String,
+    // Offline OCR
+    val extractTextBtn: String,
+    val ocrTitle: String,
+    val ocrNote: String,
+    val ocrNoText: String,
+    val copyTextBtn: String,
+    val saveTxtBtn: String,
+    val shareTextBtn: String,
 ) {
     fun filterLabel(filter: ScanEnhanceFilter): String = when (filter) {
         ScanEnhanceFilter.ORIGINAL -> filterOriginal
@@ -237,6 +245,13 @@ object AppStrings {
             stampPosLabel = "Position",
             stampBoxToggle = "Draw stamp border box",
             shareShortBtn = "Share",
+            extractTextBtn = "Extract Text (OCR — English)",
+            ocrTitle = "Extracted Text (Offline OCR)",
+            ocrNote = "Recognizes English / Latin text completely offline. Review & edit before copying or saving.",
+            ocrNoText = "No readable English/Latin text was found. Try Magic Color or B&W Scan for sharper contrast.",
+            copyTextBtn = "Copy Text",
+            saveTxtBtn = "Save .TXT",
+            shareTextBtn = "Share Text",
         )
         AppLanguage.SINHALA -> LocalizedStrings(
             openFile = "ගොනුව විවෘත කරන්න",
@@ -346,6 +361,13 @@ object AppStrings {
             stampPosLabel = "ස්ථානය",
             stampBoxToggle = "රාමුවක් අඳින්න",
             shareShortBtn = "බෙදාගන්න",
+            extractTextBtn = "පෙළ ලබාගන්න (OCR — ඉංග්‍රීසි)",
+            ocrTitle = "ලබාගත් පෙළ (නොබැඳි OCR)",
+            ocrNote = "ඉංග්‍රීසි අකුරු අන්තර්ජාලය නොමැතිව හඳුනාගනී. කොපි කිරීමට පෙර පරීක්ෂා කරන්න.",
+            ocrNoText = "කියවිය හැකි ඉංග්‍රීසි පෙළ හමු නොවීය. මැජික් වර්ණ හෝ කළු සුදු ෆිල්ටරය උත්සාහ කරන්න.",
+            copyTextBtn = "කොපි කරන්න",
+            saveTxtBtn = ".TXT සුරකින්න",
+            shareTextBtn = "බෙදාගන්න",
         )
         AppLanguage.TAMIL -> LocalizedStrings(
             openFile = "கோப்பைத் திற",
@@ -455,6 +477,13 @@ object AppStrings {
             stampPosLabel = "இடம்",
             stampBoxToggle = "சட்டகம் வரை",
             shareShortBtn = "பகிர்",
+            extractTextBtn = "உரையை எடு (OCR — ஆங்கிலம்)",
+            ocrTitle = "எடுக்கப்பட்ட உரை (ஆஃப்லைன் OCR)",
+            ocrNote = "ஆங்கில எழுத்துகளை இணையம் இன்றி அடையாளம் காணும். நகலெடுக்கும் முன் சரிபார்க்கவும்.",
+            ocrNoText = "படிக்கக்கூடிய ஆங்கில உரை கிடைக்கவில்லை. மேஜிக் நிறம் அல்லது கருப்பு வெள்ளை வடிகட்டியை முயற்சிக்கவும்.",
+            copyTextBtn = "நகலெடு",
+            saveTxtBtn = ".TXT சேமி",
+            shareTextBtn = "பகிர்",
         )
     }
 }

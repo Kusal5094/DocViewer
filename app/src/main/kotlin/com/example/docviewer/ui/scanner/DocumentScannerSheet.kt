@@ -1,6 +1,9 @@
 package com.example.docviewer.ui.scanner
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -52,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -100,6 +105,7 @@ import androidx.core.content.FileProvider
 import com.example.docviewer.scanner.DocumentEdgeScanner
 import com.example.docviewer.scanner.DocumentQuad
 import com.example.docviewer.scanner.NormalizedPoint
+import com.example.docviewer.scanner.OcrTextExtractor
 import com.example.docviewer.scanner.ScanEnhanceFilter
 import com.example.docviewer.scanner.ScanMode
 import com.example.docviewer.ui.AppIcons
@@ -151,6 +157,29 @@ fun DocumentScannerDialog(
     var isProcessing by remember { mutableStateOf(false) }
     var processingLabel by remember { mutableStateOf("Processing scan...") }
     var showDiscardConfirm by remember { mutableStateOf(false) }
+    var extractedOcrText by remember { mutableStateOf<String?>(null) }
+
+    val saveOcrTxtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { outUri: Uri? ->
+        val txt = extractedOcrText
+        if (outUri != null && txt != null) {
+            scope.launch(Dispatchers.IO) {
+                val ok = runCatching {
+                    val stream = runCatching { context.contentResolver.openOutputStream(outUri, "wt") }.getOrNull()
+                        ?: context.contentResolver.openOutputStream(outUri)
+                    stream?.use { it.write(txt.toByteArray(Charsets.UTF_8)) } != null
+                }.getOrDefault(false)
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        context,
+                        if (ok) "Text file saved!" else "Could not save text file.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
 
     // Raw bitmap currently being cropped (never manually recycled while Compose renders it)
     var pendingRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -1389,6 +1418,36 @@ fun DocumentScannerDialog(
                                 Spacer(modifier = Modifier.size(8.dp))
                                 Text(strings.printScanBtn)
                             }
+
+                            FilledTonalButton(
+                                enabled = !isProcessing && previewBitmap != null,
+                                onClick = {
+                                    val targetBmp = previewBitmap ?: return@FilledTonalButton
+                                    processingLabel = "Extracting text (offline)..."
+                                    isProcessing = true
+                                    scope.launch {
+                                        try {
+                                            val text = OcrTextExtractor.extractText(targetBmp)
+                                            extractedOcrText = text
+                                            if (text.isBlank()) {
+                                                Toast.makeText(context, strings.ocrNoText, Toast.LENGTH_LONG).show()
+                                            }
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Throwable) {
+                                            Toast.makeText(context, "Could not extract text from this scan.", Toast.LENGTH_SHORT).show()
+                                        } finally {
+                                            isProcessing = false
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(AppIcons.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(strings.extractTextBtn)
+                            }
                         }
                     }
                 }
@@ -1422,6 +1481,77 @@ fun DocumentScannerDialog(
                 }
             }
         }
+    }
+
+    val ocrResult = extractedOcrText
+    if (ocrResult != null) {
+        AlertDialog(
+            onDismissRequest = { extractedOcrText = null },
+            title = { Text(strings.ocrTitle, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.ocrNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = ocrResult,
+                        onValueChange = { extractedOcrText = it },
+                        placeholder = { Text(strings.ocrNoText) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp, max = 300.dp),
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedButton(
+                            enabled = ocrResult.isNotBlank(),
+                            onClick = { saveOcrTxtLauncher.launch("Extracted_Text.txt") },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(strings.saveTxtBtn, style = MaterialTheme.typography.labelMedium)
+                        }
+                        FilledTonalButton(
+                            enabled = ocrResult.isNotBlank(),
+                            onClick = {
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, ocrResult)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(sendIntent, strings.shareTextBtn))
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(strings.shareTextBtn, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = ocrResult.isNotBlank(),
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("Extracted text", ocrResult))
+                        Toast.makeText(context, "Text copied!", Toast.LENGTH_SHORT).show()
+                    },
+                ) {
+                    Icon(AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(strings.copyTextBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { extractedOcrText = null }) {
+                    Text(strings.closeBtn)
+                }
+            },
+        )
     }
 
     if (showDiscardConfirm) {
